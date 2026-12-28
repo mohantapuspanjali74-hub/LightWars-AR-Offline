@@ -189,6 +189,7 @@ data class ArSessionUiState(
     val lastOcclusion: OcclusionResult? = null,
     val simulatedWallDistanceMeters: Float? = null,
     val simulatedTargetDistanceMeters: Float = 3.5f,
+    val lightIntensity: Float = 0.85f,
     val statusMessage: String = "Ready",
     val errorMessage: String? = null
 )

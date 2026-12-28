@@ -59,6 +59,7 @@ import com.lightwars.ar.ar.ArSupportStatus
 import com.lightwars.ar.settings.GameSettings
 import com.lightwars.ar.settings.GraphicsQuality
 import com.lightwars.ar.settings.PreferredTeamColor
+import com.lightwars.ar.settings.ScopeMode
 import com.lightwars.ar.ui.theme.AmberWarn
 import com.lightwars.ar.ui.theme.NeonCyan
 import com.lightwars.ar.ui.theme.PlasmaRose
@@ -69,6 +70,7 @@ import com.lightwars.ar.ui.theme.TextMuted
 import com.lightwars.ar.ui.theme.TextPrimary
 import com.lightwars.ar.ui.theme.VoidBlack
 import com.lightwars.ar.weapons.WeaponId
+import com.lightwars.ar.weapons.WeaponModelHooks
 import com.lightwars.ar.weapons.WeaponRegistry
 import com.lightwars.ar.weapons.WeaponRuntimeState
 import kotlin.math.roundToInt
@@ -421,7 +423,7 @@ fun ArmoryScreen(
                 StatMeter("DAMAGE", ((spec.damage * spec.pelletCount) / 112f).coerceIn(0f, 1f), accent)
                 StatMeter("CRIT / HS", (spec.headshotDamage / 150f).coerceIn(0f, 1f), AmberWarn)
                 StatMeter("RANGE", (spec.maxRangeMeters / 90f).coerceIn(0f, 1f), SignalGreen)
-                StatMeter("ZOOM", (spec.adsZoomFactor / 2.5f).coerceIn(0f, 1f), NeonCyan)
+                StatMeter("ZOOM", (spec.adsZoomFactor / 3.0f).coerceIn(0f, 1f), NeonCyan)
                 Spacer(Modifier.weight(1f))
                 MenuActionCard(
                     title = if (defaultWeapon == previewId) "EQUIPPED AS DEFAULT" else "EQUIP AS DEFAULT",
@@ -432,6 +434,8 @@ fun ArmoryScreen(
             }
 
             // Right: Live procedural blaster preview
+            val context = LocalContext.current
+            val glbOverride = remember(spec.id) { WeaponModelHooks.resolveOverrideAsset(context, spec) }
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -446,9 +450,13 @@ fun ArmoryScreen(
                     muzzleFlash = 0f
                 )
                 Text(
-                    text = "PROCEDURAL MODEL • ${spec.shortName}",
+                    text = if (glbOverride != null) {
+                        "3D OVERRIDE • $glbOverride"
+                    } else {
+                        "PROCEDURAL PBR • ${spec.shortName} • ${WeaponModelHooks.assetPathFor(spec)}"
+                    },
                     color = accent,
-                    fontSize = 10.sp,
+                    fontSize = 9.sp,
                     fontFamily = FontFamily.Monospace,
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -660,6 +668,14 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 SectionLabel("CONTROLS & HUD")
+                Text("Scope Button Mode", color = TextPrimary, fontSize = 11.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ScopeMode.entries.forEach { m ->
+                        CompactPill("SCOPE: ${m.label.uppercase()}", NeonCyan, settings.scopeMode == m) {
+                            onUpdate { it.copy(scopeMode = m) }
+                        }
+                    }
+                }
                 SliderRow(
                     "Aim / Gyro Sensitivity",
                     settings.aimSensitivity,

@@ -30,24 +30,51 @@ class WeaponsCombatAiAudioTest {
         assertEquals(30, vx9.magazineSize)
         assertEquals(18, vx9.damage)
         assertEquals(1_600L, vx9.reloadDurationMs)
+        assertEquals(1.6f, vx9.adsZoomFactor, 0.001f)
+        assertEquals("vx9_pulse_rifle.glb", vx9.modelAssetSlug)
 
         val m44 = WeaponRegistry.M44_SCATTER_BLASTER
         assertEquals(FireMode.SEMI_AUTO, m44.fireMode)
         assertEquals(6, m44.magazineSize)
         assertEquals(8, m44.pelletCount)
         assertEquals(14, m44.damage)
+        assertEquals(1.25f, m44.adsZoomFactor, 0.001f)
+        assertEquals("m44_scatter_blaster.glb", m44.modelAssetSlug)
 
         val k7 = WeaponRegistry.K7_RAIL_SNIPER
         assertEquals(4, k7.magazineSize)
         assertEquals(75, k7.damage)
         assertEquals(150, k7.headshotDamage)
         assertEquals(1_200L, k7.fireRateMs)
-        assertEquals(2.5f, k7.adsZoomFactor, 0.001f)
+        assertEquals(3.0f, k7.adsZoomFactor, 0.001f)
+        assertEquals("k7_rail_sniper.glb", k7.modelAssetSlug)
 
         val arc = WeaponRegistry.ARC_PLASMA_PISTOL
         assertTrue(arc.usesOverheat)
         assertEquals(0, arc.magazineSize)
         assertEquals(22, arc.damage)
+        assertEquals(1.3f, arc.adsZoomFactor, 0.001f)
+        assertEquals("arc_plasma_pistol.glb", arc.modelAssetSlug)
+    }
+
+    @Test
+    fun weaponController_adsReducesRecoilAndWeaponSwapResetsEquipProgress() {
+        val hipCtrl = WeaponController(WeaponId.LIGHT_RIFLE)
+        val hipShot = hipCtrl.tryFire(Vec3(0f, 0f, -1f), nowMs = 1_000L)
+        assertNotNull(hipShot)
+
+        val adsCtrl = WeaponController(WeaponId.LIGHT_RIFLE)
+        adsCtrl.setAds(true, nowMs = 1_000L)
+        val adsShot = adsCtrl.tryFire(Vec3(0f, 0f, -1f), nowMs = 1_000L)
+        assertNotNull(adsShot)
+        assertTrue(adsShot!!.recoilKick < hipShot!!.recoilKick)
+
+        // Swapping weapon clears ADS and triggers equip animation reset
+        adsCtrl.selectWeapon(WeaponId.PLASMA_SNIPER, nowMs = 1_200L)
+        assertFalse(adsCtrl.state.value.isAdsActive)
+        assertEquals(0f, adsCtrl.state.value.equipProgress, 0.001f)
+        adsCtrl.tick(0.25f, nowMs = 1_450L)
+        assertTrue(adsCtrl.state.value.equipProgress > 0.9f)
     }
 
     @Test

@@ -3,6 +3,7 @@ package com.lightwars.ar
 import com.lightwars.ar.network.Team
 import com.lightwars.ar.settings.GameSettings
 import com.lightwars.ar.settings.GraphicsQuality
+import com.lightwars.ar.settings.ScopeMode
 import com.lightwars.ar.ui.PlayerMatchStats
 import com.lightwars.ar.ui.computeMvpPlayerId
 import com.lightwars.ar.ui.formatMatchTimer
@@ -27,6 +28,8 @@ class Milestone5UiAndSettingsTest {
         assertEquals(0.35f, s.clampedHudOpacity(), 0.001f)
         assertEquals(30, s.normalizedFps())
         assertEquals(56, s.graphicsQuality.maxParticles)
+        assertEquals(ScopeMode.TOGGLE, s.scopeMode)
+        assertEquals(ScopeMode.HOLD, s.copy(scopeMode = ScopeMode.HOLD).scopeMode)
     }
 
     @Test

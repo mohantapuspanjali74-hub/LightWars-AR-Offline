@@ -126,6 +126,17 @@ class ARSessionController(
             else -> "Shared origin active • Sync #${calSnapshot.syncCount}"
         }
 
+        val lightIntensity = try {
+            val est = frame.lightEstimate
+            if (est.state == com.google.ar.core.LightEstimate.State.VALID) {
+                est.pixelIntensity.coerceIn(0.35f, 1.35f)
+            } else {
+                0.85f
+            }
+        } catch (_: Throwable) {
+            0.85f
+        }
+
         _uiState.update { state ->
             state.copy(
                 trackingStateLabel = trackingState.name,
@@ -134,6 +145,7 @@ class ARSessionController(
                 cameraPoseShared = sharedPose,
                 centerDepthMeters = centerDepth,
                 depthSource = depthSource,
+                lightIntensity = lightIntensity,
                 statusMessage = statusMsg
             )
         }

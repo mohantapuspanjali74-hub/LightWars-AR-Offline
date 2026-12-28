@@ -14,6 +14,11 @@ enum class PreferredTeamColor(val label: String, val colorHex: Long) {
     AMBER("Amber", 0xFFFBBF24L)
 }
 
+enum class ScopeMode(val label: String) {
+    TOGGLE("Toggle"),
+    HOLD("Hold")
+}
+
 /**
  * Persistent local user preferences (100% offline, zero telemetry).
  */
@@ -34,6 +39,7 @@ data class GameSettings(
     val leftHandedHud: Boolean = false,
     val hudOpacity: Float = 0.88f,
     val hapticsEnabled: Boolean = true,
+    val scopeMode: ScopeMode = ScopeMode.TOGGLE,
 
     // Network
     val lanDiscoveryPort: Int = 47777

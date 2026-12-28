@@ -1,11 +1,11 @@
 # PROJECT_STATE — fps Ar offline (Offline LAN)
 
-Last Updated: 2026-12-28 (Upgrade 1 — Depth Occlusion Fix, Drone Spawn Clamping & App Rename)
+Last Updated: 2026-12-28 (Upgrade 2 — 4-Weapon Scope System, Optic SFX & High-Detail PBR Gun Graphics)
 
 ## Architecture Summary
 
 - **Display Name**: `fps Ar offline` (package ID `com.lightwars.ar` kept intact)
-- **App Version**: `1.1.0` (`versionCode = 7`), locked to `sensorLandscape`
+- **App Version**: `1.2.0` (`versionCode = 8`), locked to `sensorLandscape`
 - **APK Artifact / Release Name**: `fps-Ar-offline.apk` (uploaded on every push and `v*` tag via `.github/workflows/build-apk.yml`)
 - **Language / UI**: Kotlin `2.2.21` + Jetpack Compose (BOM `2025.12.00`, Material 3 `1.4.0`)
 - **AR / 3D Rendering**: `io.github.sceneview:arsceneview:2.3.5` (Google Filament `1.68.2` + `com.google.ar:core:1.52.0`, 16 KB page-aligned native libraries)
@@ -20,11 +20,13 @@ Last Updated: 2026-12-28 (Upgrade 1 — Depth Occlusion Fix, Drone Spawn Clampin
   - Reliable Control (`HybridLanEngine` TCP `47776`): Lobby, teams, ready (TDM & FFA), match start/end, hits, damage, kills, respawns, scoreboard sync, ping/latency heartbeats, client event forwarding.
   - Real-Time Sync (`HybridLanEngine` UDP `47777` at `30 Hz`): Compact binary `LWP1` packets with shared-space poses, firing state, and laser tracer coordinates.
   - Match Rules (`MatchManager`): TDM (Red vs Blue), Free-For-All, Solo Drone Waves, configurable timer (`5 min`), kill limit (`25`), `5s` respawn timer, rematch loop.
-- **Weapons, Combat, Drones & Procedural Audio**:
-  - `WeaponRegistry` / `WeaponController`: **VX-9 Pulse Rifle**, **M44 Scatter Blaster**, **K-7 Rail Sniper** (`2.5×` ADS zoom), **Arc Plasma Pistol** (infinite ammo + overheat/vent).
+- **Weapons, Scopes, Combat, Drones & Procedural Audio**:
+  - `WeaponRegistry` / `WeaponController`: **VX-9 Pulse Rifle** (`1.6×` holographic red-dot), **M44 Scatter Blaster** (`1.25×` tight-choke sight), **K-7 Rail Sniper** (`3.0×` full-screen rail scope w/ mil-dots, live rangefinder, breath sway & dark vignette), **Arc Plasma Pistol** (`1.3×` glowing iron/holo sight, infinite ammo + overheat/vent).
+  - Dedicated **SCOPE** button supporting **Toggle** and **Hold** modes (`ScopeMode` persisted in Settings), smooth animated ADS/zoom, reduced bullet spread/recoil, and reduced aim sensitivity while scoped.
+  - **High-Detail PBR Gun Graphics (`WeaponRigAndVfx`)**: Brushed gunmetal specular gradients tinted by ARCore Light Estimation (`pixelIntensity`), picatinny rails, glowing energy coils, barrel shrouds, animated heat vents, live glowing ammo/charge LED strips, equip draw-in tilt, intense muzzle flash flares, ejecting energy casings, thicker 3-layer neon-core plasma beams, and optional `assets/models/*.glb` override hook (`WeaponModelHooks`).
   - `HitboxSystem` / `CombatController` / `HapticsController`: Head sphere (`2×` crit) + Torso capsule (`1×`), `100 HP + 50 Energy Shield` (`4s` regen delay), `5s` respawn timer, `2s` spawn shield, Android `VibrationEffect` haptics.
   - `DroneWaveManager`: Escalating waves of floating, strafing neon target drones clamped **`0.6 m` closer** than any measured depth wall, enlarged hit-sphere radii (`0.42 m` base, `0.34 m` min), auto-cleared in PvP LAN matches.
-  - `SynthSoundEngine` (`WavSynth` + `SoundPool`): 10 synthesized 16-bit PCM WAV SFX — zero external audio assets.
+  - `SynthSoundEngine` (`WavSynth` + `SoundPool`): 12 synthesized 16-bit PCM WAV SFX (including `OPTIC_ZOOM_IN` & `OPTIC_ZOOM_OUT`) — zero external audio assets.
 - **Build Toolchain**: Gradle `8.14.3` wrapper, AGP `8.13.2`, JDK `17` bytecode target
 - **Android SDK Matrix**: `minSdk = 26`, `targetSdk = 35`, `compileSdk = 36`
 
@@ -35,15 +37,23 @@ Last Updated: 2026-12-28 (Upgrade 1 — Depth Occlusion Fix, Drone Spawn Clampin
 3. Replaced permanent blocked-reticle tint with a transient **`SHOT BLOCKED BY WALL (X.Xm)`** HUD banner shown only when a real wall blocks a shot; confirmed live Settings ON/OFF toggle wiring.
 4. Renamed display name and APK output to **`fps Ar offline`** / **`fps-Ar-offline.apk`** across `strings.xml`, Splash screen, Main Menu header, `README.md`, and `.github/workflows/build-apk.yml` (keeping package ID `com.lightwars.ar` intact).
 
+## Upgrade 2 Summary
+
+1. **4-Weapon Scope System & Dedicated HUD Button**: Added dedicated `SCOPE` button on the combat HUD supporting `ScopeMode.TOGGLE` and `ScopeMode.HOLD` (persisted in `SettingsScreen`), smooth `animateFloatAsState` ADS/zoom transitions, reduced bullet spread & recoil (`WeaponController`), and 48% aim-sensitivity dampening while scoped.
+2. **Per-Weapon Optic Overlays (`WeaponScopeOverlay`)**: K-7 Rail Sniper (`3.0×` full-screen scope with illuminated mil-dots, live rangefinder, breath sway & dark vignette), VX-9 Pulse Rifle (`1.6×` holographic red-dot illuminating on target lock), M44 Scatter Blaster (`1.25×` tight-choke ADS sight), and Arc Plasma Pistol (`1.3×` glowing iron/holo sight).
+3. **Optic SFX (`SynthSoundEngine`)**: Added synthesized `OPTIC_ZOOM_IN` and `OPTIC_ZOOM_OUT` sound effects played on scope toggle/hold and automatic scope exit.
+4. **High-Detail PBR Gun Rigs & VFX (`WeaponRigAndVfx`)**: Upgraded all 4 blasters with brushed gunmetal specular gradients tinted by ARCore `LightEstimate.pixelIntensity`, picatinny rails, glowing coils, barrel shrouds, animated heat vents, live ammo/charge LED strips, equip draw-in tilt, intense muzzle flash flares, ejecting `CasingParticleVfx` energy casings, and 3-layer neon-core plasma beams.
+5. **Custom 3D Model Hook (`WeaponModelHooks`)**: Added optional `assets/models/<slug>.glb` resolver (`vx9_pulse_rifle.glb`, `m44_scatter_blaster.glb`, `k7_rail_sniper.glb`, `arc_plasma_pistol.glb`) wired in both `ArmoryScreen` and `ArArenaScreen`.
+
 ## Module Status
 
 | Package | Status |
 |---|---|
-| `ar/` | **v1.1.0 Ready** + unit tests |
-| `network/` | **v1.1.0 Ready** + loopback integration tests |
-| `weapons/` | **v1.1.0 Ready** + unit tests |
-| `combat/` | **v1.1.0 Ready** + unit tests |
-| `ai/` | **v1.1.0 Ready** + unit tests |
-| `audio/` | **v1.1.0 Ready** + unit tests |
-| `ui/` | **v1.1.0 Ready** + unit tests |
-| `settings/` | **v1.1.0 Ready** + unit tests |
+| `ar/` | **v1.2.0 Ready** (Light Estimation) + unit tests |
+| `network/` | **v1.2.0 Ready** + loopback integration tests |
+| `weapons/` | **v1.2.0 Ready** (ADS modifiers, equip tilt, `.glb` hook) + unit tests |
+| `combat/` | **v1.2.0 Ready** + unit tests |
+| `ai/` | **v1.2.0 Ready** + unit tests |
+| `audio/` | **v1.2.0 Ready** (12 WAV SFX incl. optic zoom) + unit tests |
+| `ui/` | **v1.2.0 Ready** (4-weapon scopes, PBR rigs, casings) + unit tests |
+| `settings/` | **v1.2.0 Ready** (`ScopeMode` Toggle/Hold) + unit tests |

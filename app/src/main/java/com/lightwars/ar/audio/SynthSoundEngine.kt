@@ -30,8 +30,25 @@ object WavSynth {
             SoundEffect.RELOAD -> generateReloadClick()
             SoundEffect.LOW_HP_ALARM -> generateLowHpAlarm()
             SoundEffect.ELIMINATION -> generateEliminationChime()
+            SoundEffect.OPTIC_ZOOM_IN -> generateOpticZoom(rising = true)
+            SoundEffect.OPTIC_ZOOM_OUT -> generateOpticZoom(rising = false)
         }
         return encodeWav16Mono(samples, SAMPLE_RATE_HZ)
+    }
+
+    private fun generateOpticZoom(rising: Boolean): ShortArray {
+        val n = (SAMPLE_RATE_HZ * 0.085f).toInt()
+        val f0 = if (rising) 520f else 1180f
+        val f1 = if (rising) 1280f else 480f
+        var phase = 0.0
+        return ShortArray(n) { i ->
+            val t = i.toFloat() / SAMPLE_RATE_HZ
+            val prog = i.toFloat() / n.toFloat()
+            val freq = f0 + (f1 - f0) * prog
+            phase += 2.0 * PI * freq / SAMPLE_RATE_HZ
+            val env = sin(prog * PI).toFloat() * exp(-t * 10f)
+            toPcm16(sin(phase).toFloat() * env * 0.65f)
+        }
     }
 
     private fun generateSweepZap(

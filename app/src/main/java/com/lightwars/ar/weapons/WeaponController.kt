@@ -34,6 +34,7 @@ class WeaponController(
     private var isReloading: Boolean = false
     private var isVenting: Boolean = false
     private var isAds: Boolean = false
+    private var equipProgress: Float = 1f
     private var recoilOffset: Float = 0f
 
     private val _state = MutableStateFlow(buildSnapshot(nowMs = 0L))
@@ -47,6 +48,7 @@ class WeaponController(
         isReloading = false
         isVenting = false
         isAds = false
+        equipProgress = 0f
         recoilOffset = 0f
         _state.value = buildSnapshot(nowMs)
     }
@@ -85,7 +87,7 @@ class WeaponController(
 
     /**
      * Attempts to fire the active weapon along [forwardDirection].
-     * Returns null if cooling down, reloading, venting, empty, or overheated.
+     * Applies reduced bullet spread and lower recoil when ADS/scoped.
      */
     fun tryFire(
         forwardDirection: Vec3,
@@ -112,24 +114,27 @@ class WeaponController(
         }
 
         lastShotMs = nowMs
-        recoilOffset = (recoilOffset + activeSpec.recoilKick).coerceAtMost(1.25f)
-        val rays = buildShotRays(forwardDirection.normalized(), activeSpec.pelletCount, activeSpec.spreadDegrees, random)
+        val effectiveRecoil = if (isAds) activeSpec.recoilKick * activeSpec.adsRecoilMultiplier else activeSpec.recoilKick
+        val effectiveSpread = if (isAds) activeSpec.spreadDegrees * activeSpec.adsSpreadMultiplier else activeSpec.spreadDegrees
+        recoilOffset = (recoilOffset + effectiveRecoil).coerceAtMost(1.25f)
+        val rays = buildShotRays(forwardDirection.normalized(), activeSpec.pelletCount, effectiveSpread, random)
         _state.value = buildSnapshot(nowMs)
 
         return FiredShotResult(
             weapon = activeSpec,
             rays = rays,
-            muzzleFlashIntensity = if (activeSpec.id == WeaponId.ION_SCATTER) 1.0f else 0.78f,
-            recoilKick = activeSpec.recoilKick
+            muzzleFlashIntensity = if (activeSpec.id == WeaponId.ION_SCATTER) 1.0f else 0.85f,
+            recoilKick = effectiveRecoil
         )
     }
 
     /**
-     * Advances reload timers, heat cooling / manual vent, and recoil recovery.
+     * Advances reload timers, equip draw animation, heat cooling / manual vent, and recoil recovery.
      */
     fun tick(deltaSeconds: Float, nowMs: Long = System.currentTimeMillis()) {
         val dt = deltaSeconds.coerceIn(0f, 0.25f)
         recoilOffset = (recoilOffset - dt * 3.8f).coerceAtLeast(0f)
+        equipProgress = (equipProgress + dt * 4.5f).coerceAtMost(1f)
 
         // Complete reload when timer elapses
         if (isReloading) {
@@ -171,6 +176,7 @@ class WeaponController(
         }
         isReloading = false
         isVenting = false
+        equipProgress = 1f
         recoilOffset = 0f
         _state.value = buildSnapshot(nowMs)
     }
@@ -186,6 +192,7 @@ class WeaponController(
             ammoInMag = ammoByWeapon[activeSpec.id] ?: 0,
             isReloading = isReloading,
             reloadProgress = reloadProgress,
+            equipProgress = equipProgress,
             heat = heatByWeapon[activeSpec.id] ?: 0f,
             isOverheated = overheatedByWeapon[activeSpec.id] == true,
             isVenting = isVenting,

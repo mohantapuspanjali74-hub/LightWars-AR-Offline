@@ -43,6 +43,7 @@ class SettingsRepository(context: Context) {
     private fun readFromPrefs(): GameSettings {
         val qualityName = prefs.getString(KEY_GRAPHICS_QUALITY, GraphicsQuality.MEDIUM.name)
         val colorName = prefs.getString(KEY_TEAM_COLOR, PreferredTeamColor.CYAN.name)
+        val scopeName = prefs.getString(KEY_SCOPE_MODE, ScopeMode.TOGGLE.name)
         return GameSettings(
             playerCallsign = prefs.getString(KEY_CALLSIGN, "Pilot-01") ?: "Pilot-01",
             masterVolume = prefs.getFloat(KEY_MASTER_VOLUME, 0.85f).coerceIn(0f, 1f),
@@ -57,6 +58,7 @@ class SettingsRepository(context: Context) {
             leftHandedHud = prefs.getBoolean(KEY_LEFT_HANDED, false),
             hudOpacity = prefs.getFloat(KEY_HUD_OPACITY, 0.88f).coerceIn(0.35f, 1f),
             hapticsEnabled = prefs.getBoolean(KEY_HAPTICS, true),
+            scopeMode = ScopeMode.entries.firstOrNull { it.name == scopeName } ?: ScopeMode.TOGGLE,
             lanDiscoveryPort = prefs.getInt(KEY_LAN_PORT, 47777)
         )
     }
@@ -74,6 +76,7 @@ class SettingsRepository(context: Context) {
             .putBoolean(KEY_LEFT_HANDED, s.leftHandedHud)
             .putFloat(KEY_HUD_OPACITY, s.hudOpacity)
             .putBoolean(KEY_HAPTICS, s.hapticsEnabled)
+            .putString(KEY_SCOPE_MODE, s.scopeMode.name)
             .putInt(KEY_LAN_PORT, s.lanDiscoveryPort)
             .apply()
     }
@@ -91,6 +94,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_LEFT_HANDED = "left_handed_hud"
         private const val KEY_HUD_OPACITY = "hud_opacity"
         private const val KEY_HAPTICS = "haptics_enabled"
+        private const val KEY_SCOPE_MODE = "scope_mode"
         private const val KEY_LAN_PORT = "lan_port"
     }
 }

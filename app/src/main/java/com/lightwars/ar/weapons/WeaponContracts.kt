@@ -32,10 +32,13 @@ data class WeaponSpec(
     val maxRangeMeters: Float,
     val recoilKick: Float,
     val adsZoomFactor: Float = 1.0f,
+    val adsSpreadMultiplier: Float = 0.4f,
+    val adsRecoilMultiplier: Float = 0.6f,
     val usesOverheat: Boolean = false,
     val heatPerShot: Float = 0f,
     val coolRatePerSec: Float = 0.28f,
     val manualVentCoolRatePerSec: Float = 0.85f,
+    val modelAssetSlug: String = "",
     val boltColorHex: Long
 )
 
@@ -44,6 +47,7 @@ data class WeaponRuntimeState(
     val ammoInMag: Int,
     val isReloading: Boolean = false,
     val reloadProgress: Float = 0f,
+    val equipProgress: Float = 1f,
     val heat: Float = 0f,
     val isOverheated: Boolean = false,
     val isVenting: Boolean = false,

@@ -13,7 +13,9 @@ enum class SoundEffect {
     SHIELD_BREAK,
     RELOAD,
     LOW_HP_ALARM,
-    ELIMINATION
+    ELIMINATION,
+    OPTIC_ZOOM_IN,
+    OPTIC_ZOOM_OUT
 }
 
 interface AudioFeedbackEngine {

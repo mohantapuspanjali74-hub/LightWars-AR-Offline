@@ -1,5 +1,7 @@
 package com.lightwars.ar.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -39,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -67,6 +70,7 @@ import com.lightwars.ar.network.MatchPhase
 import com.lightwars.ar.network.PlayerPosePacket
 import com.lightwars.ar.network.Team
 import com.lightwars.ar.settings.GameSettings
+import com.lightwars.ar.settings.ScopeMode
 import com.lightwars.ar.ui.theme.AmberWarn
 import com.lightwars.ar.ui.theme.NeonCyan
 import com.lightwars.ar.ui.theme.PlasmaRose
@@ -78,6 +82,7 @@ import com.lightwars.ar.ui.theme.VoidBlack
 import com.lightwars.ar.weapons.FireMode
 import com.lightwars.ar.weapons.WeaponController
 import com.lightwars.ar.weapons.WeaponId
+import com.lightwars.ar.weapons.WeaponModelHooks
 import com.lightwars.ar.weapons.WeaponRegistry
 import io.github.sceneview.ar.ARScene
 import io.github.sceneview.rememberEngine
@@ -128,10 +133,15 @@ fun ArArenaScreen(
     val hudOpacity = settings.clampedHudOpacity()
     val maxParticles = settings.graphicsQuality.maxParticles
 
+    val context = LocalContext.current
     val trails = remember { mutableStateListOf<LaserTrailVfx>() }
     val sparks = remember { mutableStateListOf<SparkParticleVfx>() }
+    val casings = remember { mutableStateListOf<CasingParticleVfx>() }
     val floatingNumbers = remember { mutableStateListOf<FloatingDamageVfx>() }
     val killfeed = remember { mutableStateListOf<KillfeedEntry>() }
+    val glbOverridePath = remember(weaponState.spec.id) {
+        WeaponModelHooks.resolveOverrideAsset(context, weaponState.spec)
+    }
 
     var nextKillId by remember { mutableLongStateOf(1L) }
     var swayTime by remember { mutableFloatStateOf(0f) }
@@ -232,6 +242,9 @@ fun ArArenaScreen(
     }
 
     val cycleWeapon: () -> Unit = {
+        if (weaponState.isAdsActive) {
+            soundEngine.play(SoundEffect.OPTIC_ZOOM_OUT, settings.effectiveSfxVolume() * 0.85f)
+        }
         val list = WeaponRegistry.all
         val idx = list.indexOfFirst { it.id == weaponState.spec.id }
         val next = list[(idx + 1) % list.size]
@@ -248,6 +261,26 @@ fun ArArenaScreen(
                 muzzleFlash = shot.muzzleFlashIntensity
                 val boltColor = Color(shot.weapon.boltColorHex)
                 val vol = settings.effectiveSfxVolume()
+
+                // Eject glowing spent energy casings / plasma cells from weapon breech
+                if (casings.size < maxParticles) {
+                    val dirSign = if (settings.leftHandedHud) -1f else 1f
+                    val breechX = if (settings.leftHandedHud) 0.28f else 0.72f
+                    val breechY = 0.76f
+                    val count = if (shot.weapon.id == WeaponId.ION_SCATTER) 2 else 1
+                    repeat(count) {
+                        casings.add(
+                            CasingParticleVfx(
+                                xNorm = breechX,
+                                yNorm = breechY,
+                                vxNorm = dirSign * (0.18f + rng.nextFloat() * 0.16f),
+                                vyNorm = -(0.22f + rng.nextFloat() * 0.16f),
+                                spinDeg = rng.nextFloat() * 360f,
+                                color = if (shot.weapon.usesOverheat) boltColor else AmberWarn
+                            )
+                        )
+                    }
+                }
 
                 val sfx = when (shot.weapon.id) {
                     WeaponId.LIGHT_RIFLE -> SoundEffect.FIRE_RIFLE
@@ -314,7 +347,7 @@ fun ArArenaScreen(
                         } else {
                             lanEngine.reportHit(bestHit.targetId, dmg, isCrit)
                         }
-                    } else if (blockedByCover && validWallDepth != null) {
+                    } else if (blockedByCover) {
                         blockedRealWallDist = validWallDepth
                         if (sparks.size < maxParticles) {
                             repeat(if (shot.weapon.id == WeaponId.ION_SCATTER) 8 else 4) {
@@ -338,7 +371,7 @@ fun ArArenaScreen(
                             startNorm = Offset(if (settings.leftHandedHud) 0.27f else 0.73f, 0.74f),
                             endNorm = Offset(endX, endY),
                             color = boltColor,
-                            widthPx = if (shot.weapon.id == WeaponId.PLASMA_SNIPER) 6f else 3f
+                            widthPx = if (shot.weapon.id == WeaponId.PLASMA_SNIPER) 6.5f else 3.2f
                         )
                     )
                 }
@@ -456,6 +489,17 @@ fun ArArenaScreen(
                 val next = s.copy(xNorm = s.xNorm + s.vxNorm * dt, yNorm = s.yNorm + s.vyNorm * dt, vyNorm = s.vyNorm + 0.9f * dt, ageSec = s.ageSec + dt)
                 if (next.ageSec >= next.lifetimeSec) sparks.removeAt(i) else sparks[i] = next
             }
+            for (i in casings.lastIndex downTo 0) {
+                val c = casings[i]
+                val next = c.copy(
+                    xNorm = c.xNorm + c.vxNorm * dt,
+                    yNorm = c.yNorm + c.vyNorm * dt,
+                    vyNorm = c.vyNorm + 1.45f * dt,
+                    spinDeg = c.spinDeg + 520f * dt,
+                    ageSec = c.ageSec + dt
+                )
+                if (next.ageSec >= next.lifetimeSec) casings.removeAt(i) else casings[i] = next
+            }
             for (i in floatingNumbers.lastIndex downTo 0) {
                 val f = floatingNumbers[i]
                 val next = f.copy(yNorm = f.yNorm - 0.14f * dt, ageSec = f.ageSec + dt)
@@ -511,7 +555,29 @@ fun ArArenaScreen(
         list
     }
 
-    val zoomScale = if (weaponState.isAdsActive) weaponState.spec.adsZoomFactor else 1.0f
+    val centerTarget = remember(projectedTargets) {
+        projectedTargets.minByOrNull { t ->
+            val dx = t.xNorm - 0.5f
+            val dy = t.yNorm - 0.5f
+            dx * dx + dy * dy
+        }?.takeIf { t ->
+            val dx = t.xNorm - 0.5f
+            val dy = t.yNorm - 0.5f
+            (dx * dx + dy * dy) <= (0.085f * 0.085f)
+        }
+    }
+    val targetLocked = centerTarget != null
+    val scopeRangeMeters = centerTarget?.distanceMeters
+        ?: if (settings.depthOcclusionEnabled) uiState.centerDepthMeters else null
+
+    val adsProgress by animateFloatAsState(
+        targetValue = if (weaponState.isAdsActive) 1f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "adsProgress"
+    )
+    val zoomScale = 1f + (weaponState.spec.adsZoomFactor - 1f) * adsProgress
+    val effectiveSensitivity = settings.clampedSensitivity() * (1f - adsProgress * 0.48f)
+    val isFullSniperScope = weaponState.spec.id == WeaponId.PLASMA_SNIPER && adsProgress > 0.72f
     val localPing = matchSnap.players.find { it.playerId == lanEngine.localPlayerId }?.pingMs ?: 0L
 
     Box(modifier = Modifier.fillMaxSize().background(VoidBlack)) {
@@ -522,15 +588,27 @@ fun ArArenaScreen(
             } else {
                 SimulationViewport(simState)
             }
-            CombatVfxCanvas(projectedTargets, trails, sparks, floatingNumbers)
+            CombatVfxCanvas(projectedTargets, trails, sparks, casings, floatingNumbers)
         }
 
-        if (weaponState.isAdsActive && weaponState.spec.id == WeaponId.PLASMA_SNIPER) {
-            SniperAdsScopeOverlay()
-        }
+        // Per-weapon optical / holographic ADS scope overlay
+        WeaponScopeOverlay(
+            weaponId = weaponState.spec.id,
+            adsProgress = adsProgress,
+            targetLocked = targetLocked,
+            rangeMeters = scopeRangeMeters,
+            breathTimeSec = swayTime
+        )
 
-        // Bottom-right procedural sci-fi blaster rig
-        SciFiBlasterRig(weaponState, swayTime, muzzleFlash)
+        // Detailed PBR-style procedural sci-fi blaster rig with AR light estimation
+        SciFiBlasterRig(
+            weaponState = weaponState,
+            swayTimeSec = swayTime,
+            muzzleFlash = muzzleFlash,
+            adsProgress = adsProgress,
+            lightIntensity = uiState.lightIntensity,
+            leftHanded = settings.leftHandedHud
+        )
 
         // Directional curved red damage arc + pulsing low-HP edge vignette
         DamageFeedbackOverlay(
@@ -550,22 +628,24 @@ fun ArArenaScreen(
             )
         }
 
-        // Dynamic center crosshair + hitmarkers
+        // Dynamic center crosshair + hitmarkers (suppressed inside full-screen sniper scope)
         val wallWarningActive = wallBlockWarning != null && nowMs < wallBlockWarningUntilMs
         val reticleColor = when {
             wallWarningActive -> PlasmaRose
             combatState.isSpawnShieldActive -> NeonCyan
             else -> Color(weaponState.spec.boltColorHex)
         }
-        DynamicCrosshair(
-            color = reticleColor,
-            spreadFactor = weaponState.recoilOffset + (weaponState.spec.spreadDegrees / 10f),
-            isAds = weaponState.isAdsActive,
-            hitMarker = hitMarkerKind,
-            hitMarkerAlpha = hitMarkerAlpha,
-            depthMeters = if (settings.depthOcclusionEnabled) uiState.centerDepthMeters else null,
-            modifier = Modifier.align(Alignment.Center)
-        )
+        if (!isFullSniperScope) {
+            DynamicCrosshair(
+                color = reticleColor,
+                spreadFactor = (weaponState.recoilOffset + (weaponState.spec.spreadDegrees / 10f)) * (1f - adsProgress * 0.55f),
+                isAds = weaponState.isAdsActive,
+                hitMarker = hitMarkerKind,
+                hitMarkerAlpha = hitMarkerAlpha,
+                depthMeters = if (settings.depthOcclusionEnabled) uiState.centerDepthMeters else null,
+                modifier = Modifier.align(Alignment.Center)
+            )
+        }
 
         if (wallWarningActive) {
             Box(
@@ -645,7 +725,7 @@ fun ArArenaScreen(
                     if (mode == ArMode.SIMULATION_NO_AR) {
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             HudPill("SCAN", SignalGreen) { simController.simulateMarkerScan() }
-                            val turnStep = 15f * settings.clampedSensitivity()
+                            val turnStep = 15f * effectiveSensitivity
                             HudPill("◀", NeonCyan) { simController.rotateViewBy(-turnStep) }
                             HudPill("▶", NeonCyan) { simController.rotateViewBy(turnStep) }
                             val w = simState.simulatedWallDistanceMeters
@@ -665,7 +745,7 @@ fun ArArenaScreen(
                 }
             }
 
-            // Action Controls Cluster: Weapon readout, ammo/heat gauge, FIRE / ADS / RELOAD / SWAP
+            // Action Controls Cluster: Weapon readout, ammo/heat gauge, FIRE / SCOPE / RELOAD / SWAP
             Column(
                 modifier = Modifier.align(controlsAlignment).alpha(hudOpacity),
                 horizontalAlignment = if (settings.leftHandedHud) Alignment.Start else Alignment.End,
@@ -679,20 +759,53 @@ fun ArArenaScreen(
                     else -> "${weaponState.ammoInMag}/${weaponState.spec.magazineSize}"
                 }
                 Text(
-                    text = "${weaponState.spec.shortName} • $ammoLabel",
+                    text = "${weaponState.spec.shortName}${if (glbOverridePath != null) " [3D]" else ""} • $ammoLabel",
                     color = if (weaponState.isOverheated) PlasmaRose else Color(weaponState.spec.boltColorHex),
                     fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     HudPill("SWAP", NeonCyan, onClick = cycleWeapon)
                     HudPill(if (weaponState.spec.usesOverheat) "VENT" else "RELOAD", AmberWarn) {
+                        val wasScoped = weaponState.isAdsActive
                         if (weaponController.triggerReloadOrVent()) {
+                            if (wasScoped) {
+                                soundEngine.play(SoundEffect.OPTIC_ZOOM_OUT, settings.effectiveSfxVolume() * 0.85f)
+                            }
                             soundEngine.play(SoundEffect.RELOAD, settings.effectiveSfxVolume())
                         }
                     }
-                    if (weaponState.spec.id == WeaponId.PLASMA_SNIPER) {
-                        HudPill(if (weaponState.isAdsActive) "2.5×" else "ADS", Color(weaponState.spec.boltColorHex)) {
-                            weaponController.toggleAds()
+                    val scopeLabel = if (weaponState.isAdsActive) "%.2f×".format(weaponState.spec.adsZoomFactor) else "SCOPE"
+                    val scopeAccent = Color(weaponState.spec.boltColorHex)
+                    if (settings.scopeMode == ScopeMode.TOGGLE) {
+                        HudPill(scopeLabel, scopeAccent) {
+                            val next = !weaponState.isAdsActive
+                            weaponController.setAds(next)
+                            soundEngine.play(
+                                if (next) SoundEffect.OPTIC_ZOOM_IN else SoundEffect.OPTIC_ZOOM_OUT,
+                                settings.effectiveSfxVolume() * 0.85f
+                            )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (weaponState.isAdsActive) scopeAccent.copy(alpha = 0.28f) else VoidBlack.copy(alpha = 0.55f))
+                                .border(1.dp, scopeAccent.copy(alpha = if (weaponState.isAdsActive) 0.95f else 0.65f), RoundedCornerShape(6.dp))
+                                .pointerInput(weaponState.spec.id, settings.scopeMode) {
+                                    detectTapGestures(
+                                        onPress = {
+                                            weaponController.setAds(true)
+                                            soundEngine.play(SoundEffect.OPTIC_ZOOM_IN, settings.effectiveSfxVolume() * 0.85f)
+                                            tryAwaitRelease()
+                                            weaponController.setAds(false)
+                                            soundEngine.play(SoundEffect.OPTIC_ZOOM_OUT, settings.effectiveSfxVolume() * 0.85f)
+                                        }
+                                    )
+                                }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(scopeLabel, color = scopeAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                         }
                     }
                 }
