@@ -17,7 +17,7 @@ Last Updated: 2026-12-28 (Upgrade 4 — Bluetooth + Wi-Fi Direct Hybrid Engine, 
   - Cover tolerance increased to **`0.45 m`**, guaranteed native `Image.close()`, transient HUD warning shown **only** when a real wall blocks a shot, plus live Settings ON/OFF toggle (`setDepthOcclusionEnabled`).
 - **Offline Hybrid Multiplayer (Zero Internet)**:
   - **Connection Modes (`ConnectionMode`)**: **Auto (Bluetooth + Wi-Fi)**, **Bluetooth / Wi-Fi Direct (No Hotspot)**, and **Wi-Fi / Hotspot LAN**.
-  - **Google Nearby Connections (`NearbyConnectionsEngine`)**: `com.google.android.gms:play-services-nearby:19.5.1` using **`Strategy.P2P_STAR`** (Bluetooth/BLE discovery upgrading automatically to high-speed Wi-Fi Direct / LAN) with Android 8–15 runtime permission helper (`NearbyPermissions`).
+  - **Google Nearby Connections (`NearbyConnectionsEngine`)**: `com.google.android.gms:play-services-nearby:19.3.0` using **`Strategy.P2P_STAR`** (Bluetooth/BLE discovery upgrading automatically to high-speed Wi-Fi Direct / LAN) with Android 8–15 runtime permission helper (`NearbyPermissions`).
   - **Wi-Fi / Hotspot LAN (`LanDiscoveryManager` + `HybridLanEngine`)**: UDP broadcast beacons (`47775`) + hotspot subnet sweep + `NsdManager` fallback + manual IPv4 + TCP `47776` reliable events + 30 Hz binary UDP `47777` `LWP1` pose/tracer packets.
   - **Smooth Synchronization (`PoseSynchronizer`)**: Strict per-peer sequence number & timestamp ordering gate (drops out-of-order/duplicate frames), 60 FPS position **Lerp** + unit-quaternion **Slerp** interpolation (zero `±π` wrap snapping), bounded velocity dead-reckoning (`220 ms` max), and automatic **`PRSYNC` (`PoseResyncRequest`)** on sequence gaps or dropped frames.
   - **Live Status Badges**: Real-time **`BT+WiFi`** / **`LAN`** / **`SOLO`** badge + live **ping ms** displayed in both Lobby and Arena HUD.
@@ -60,7 +60,7 @@ Last Updated: 2026-12-28 (Upgrade 4 — Bluetooth + Wi-Fi Direct Hybrid Engine, 
 
 ## Upgrade 4 Summary
 
-1. **Google Nearby Connections (`Strategy.P2P_STAR`)**: Integrated `play-services-nearby:19.5.1` inside `NearbyConnectionsEngine`, bridged seamlessly into `HybridLanEngine` so Bluetooth/BLE discovery with automatic Wi-Fi Direct/LAN upgrade shares the exact same `MatchManager`, teams, combat, ping, and rematch pipeline.
+1. **Google Nearby Connections (`Strategy.P2P_STAR`)**: Integrated `play-services-nearby:19.3.0` inside `NearbyConnectionsEngine`, bridged seamlessly into `HybridLanEngine` so Bluetooth/BLE discovery with automatic Wi-Fi Direct/LAN upgrade shares the exact same `MatchManager`, teams, combat, ping, and rematch pipeline.
 2. **3-Mode Selector & Android 12–15 Permissions**: Added `Auto (BT+WiFi)`, `BT / Wi-Fi Direct`, and `Hotspot LAN` selectors in `LanLobbyScreen`, declared full Android 8–15 Bluetooth/Wi-Fi/Location manifest permissions, and centralized API-level runtime prompts in `NearbyPermissions` (graceful `SecurityException` guards everywhere).
 3. **Smooth Multiplayer Sync (`PoseSynchronizer`)**: Added sequence/timestamp out-of-order rejection, 60 FPS Lerp (position) + quaternion Slerp (yaw/pitch) interpolation, bounded dead-reckoning (`220 ms`), and automatic `PRSYNC` packet re-sync requests on gaps/stalls.
 4. **Live Badges & Release Workflow**: Added live `BT+WiFi` / `LAN` / `SOLO` badges alongside ping ms in both Lobby and Arena HUD, bumped `setup-java@v5`, configured `.github/workflows/build-apk.yml` to output `fps-Ar-offline-${GITHUB_REF_NAME}.apk` on version tags, and prepared Release **`v1.1.0`**.

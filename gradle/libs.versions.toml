@@ -9,7 +9,7 @@ composeBom = "2025.12.00"
 coroutines = "1.10.2"
 arsceneview = "2.3.5"
 arcore = "1.52.0"
-playServicesNearby = "19.5.1"
+playServicesNearby = "19.3.0"
 junit = "4.13.2"
 
 [libraries]
