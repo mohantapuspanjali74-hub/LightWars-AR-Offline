@@ -17,10 +17,14 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.google.ar.core.ArCoreApk
+import com.lightwars.ar.ai.DroneWaveManager
 import com.lightwars.ar.ar.ARSessionController
 import com.lightwars.ar.ar.ArAvailabilityChecker
 import com.lightwars.ar.ar.ArMode
 import com.lightwars.ar.ar.NoArSimulationController
+import com.lightwars.ar.audio.SynthSoundEngine
+import com.lightwars.ar.combat.CombatController
+import com.lightwars.ar.combat.HapticsController
 import com.lightwars.ar.network.HybridLanEngine
 import com.lightwars.ar.network.LanDiscoveryManager
 import com.lightwars.ar.network.PlayerPosePacket
@@ -29,18 +33,21 @@ import com.lightwars.ar.ui.ArArenaScreen
 import com.lightwars.ar.ui.LanLobbyScreen
 import com.lightwars.ar.ui.StarterHomeScreen
 import com.lightwars.ar.ui.theme.LightWarsTheme
+import com.lightwars.ar.weapons.WeaponController
 import kotlin.math.atan2
 
 private enum class AppDestination { MENU, LOBBY, LIVE_AR, SIM_AR }
 
 /**
  * Landscape-locked host Activity for LightWars AR Offline.
- * Hosts AR session, offline LAN discovery/multiplayer engine, and No-AR simulation fallback.
+ * Coordinates AR session, offline LAN engine, weapons, combat, AI drones, haptics, and synth audio.
  */
 class MainActivity : ComponentActivity() {
     private var installRequested = false
     private lateinit var lanEngine: HybridLanEngine
     private lateinit var discoveryManager: LanDiscoveryManager
+    private lateinit var soundEngine: SynthSoundEngine
+    private lateinit var haptics: HapticsController
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -51,10 +58,14 @@ class MainActivity : ComponentActivity() {
         val settings = GameSettings()
         val arController = ARSessionController(applicationContext)
         val simController = NoArSimulationController()
+        val weaponController = WeaponController()
+        val combatController = CombatController(callsign = settings.playerCallsign)
+        val droneManager = DroneWaveManager()
         discoveryManager = LanDiscoveryManager(applicationContext)
         lanEngine = HybridLanEngine(localPlayerNameInitial = settings.playerCallsign)
+        soundEngine = SynthSoundEngine(applicationContext)
+        haptics = HapticsController(applicationContext, enabled = settings.hapticsEnabled)
 
-        // Feed shared marker-space camera pose into the 30 Hz UDP multiplayer loop
         lanEngine.setPoseProvider {
             val arPose = arController.uiState.value.cameraPoseShared
             val simPose = simController.uiState.value.cameraPoseShared
@@ -142,6 +153,12 @@ class MainActivity : ComponentActivity() {
                         mode = ArMode.LIVE_AR,
                         arController = arController,
                         simController = simController,
+                        lanEngine = lanEngine,
+                        weaponController = weaponController,
+                        combatController = combatController,
+                        droneManager = droneManager,
+                        soundEngine = soundEngine,
+                        haptics = haptics,
                         onExit = { destination = AppDestination.MENU }
                     )
 
@@ -149,6 +166,12 @@ class MainActivity : ComponentActivity() {
                         mode = ArMode.SIMULATION_NO_AR,
                         arController = arController,
                         simController = simController,
+                        lanEngine = lanEngine,
+                        weaponController = weaponController,
+                        combatController = combatController,
+                        droneManager = droneManager,
+                        soundEngine = soundEngine,
+                        haptics = haptics,
                         onExit = { destination = AppDestination.MENU }
                     )
                 }
@@ -160,6 +183,7 @@ class MainActivity : ComponentActivity() {
         discoveryManager.stopAll()
         lanEngine.stop()
         lanEngine.matchManager.release()
+        soundEngine.release()
         super.onDestroy()
     }
 

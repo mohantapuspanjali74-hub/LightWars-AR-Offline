@@ -62,11 +62,11 @@ fun StarterHomeScreen(
     val modules = listOf(
         ModuleStatus("ar/", "ARSession, marker origin, re-sync, 16-bit depth", true),
         ModuleStatus("network/", "UDP discovery, TCP events, 30Hz poses, MatchMgr", true),
-        ModuleStatus("weapons/", "Pulse, Rifle, Scatter, Sniper specs", true),
-        ModuleStatus("combat/", "HitEvent & PlayerCombatState models", true),
-        ModuleStatus("ai/", "Offline drone bot state contracts", true),
-        ModuleStatus("ui/", "Landscape HUD, LAN Lobby & No-AR sim viewport", true),
-        ModuleStatus("audio/", "SoundPool / haptic feedback contracts", true),
+        ModuleStatus("weapons/", "VX-9, M44, K-7 (2.5x ADS), Arc (overheat/vent)", true),
+        ModuleStatus("combat/", "Head/Torso hitboxes, shield regen, haptics", true),
+        ModuleStatus("ai/", "Escalating strafing target DroneWaveManager", true),
+        ModuleStatus("ui/", "Blaster rig, laser VFX, sparks, damage popups", true),
+        ModuleStatus("audio/", "Procedural WAV SynthSoundEngine (SoundPool)", true),
         ModuleStatus("settings/", "Local preferences (${settings.playerCallsign})", true)
     )
 

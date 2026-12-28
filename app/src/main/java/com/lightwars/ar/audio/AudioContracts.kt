@@ -1,7 +1,7 @@
 package com.lightwars.ar.audio
 
 /**
- * Low-latency SoundPool audio & haptic feedback contracts.
+ * Low-latency procedural SoundPool audio feedback contracts.
  */
 enum class SoundEffect {
     FIRE_PULSE,
@@ -9,12 +9,15 @@ enum class SoundEffect {
     FIRE_SCATTER,
     FIRE_SNIPER,
     HIT_CONFIRM,
+    HEADSHOT_PING,
     SHIELD_BREAK,
     RELOAD,
+    LOW_HP_ALARM,
     ELIMINATION
 }
 
 interface AudioFeedbackEngine {
     fun play(effect: SoundEffect, volume: Float = 1f)
+    fun setMuted(muted: Boolean)
     fun release()
 }

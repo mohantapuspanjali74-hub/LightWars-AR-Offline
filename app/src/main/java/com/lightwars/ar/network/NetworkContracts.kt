@@ -24,7 +24,7 @@ object LanDefaults {
     const val PEER_TIMEOUT_MS = 8_000L
     const val DEFAULT_MATCH_DURATION_SECONDS = 300
     const val DEFAULT_KILL_LIMIT = 25
-    const val RESPAWN_DELAY_MS = 3_000L
+    const val RESPAWN_DELAY_MS = 5_000L
 }
 
 enum class GameMode(val label: String) {
