@@ -1,4 +1,4 @@
-# LightWars AR — 100% Offline LAN FPS
+# fps Ar offline — 100% Offline LAN FPS
 
 Play sci-fi laser-tag AR battles with friends **without internet, accounts, or cloud servers**. Built with Kotlin, Jetpack Compose, SceneView/Filament, and ARCore.
 
@@ -6,19 +6,19 @@ Play sci-fi laser-tag AR battles with friends **without internet, accounts, or c
 
 ## 1. Download & Install the `.apk` on Android
 
-1. Open the [**Releases**](https://github.com/mohantapuspanjali74-hub/LightWars-AR-Offline/releases) tab on GitHub (latest tag: **`v1.0.0`**).
-2. Download **`LightWars-AR-v1.0.0.apk`** directly on your Android phone.
+1. Open the [**Releases**](https://github.com/mohantapuspanjali74-hub/LightWars-AR-Offline/releases) tab or latest [**Actions → Build Android APK**](https://github.com/mohantapuspanjali74-hub/LightWars-AR-Offline/actions) run on GitHub.
+2. Download **`fps-Ar-offline.apk`** directly on your Android phone.
 3. Tap the downloaded file and allow **Install unknown apps** for your browser/file manager if prompted.
-4. Launch **LightWars AR** (landscape mode), grant **Camera** and **Nearby Wi-Fi Devices** permissions, and you're ready!
+4. Launch **fps Ar offline** (landscape mode), grant **Camera** and **Nearby Wi-Fi Devices** permissions, and you're ready!
    - *No ARCore on your phone?* No problem — tap **Continue (Sim Mode Ready)** or **Solo Drone Waves** to play immediately in the built-in No-AR Simulation Viewport.
 
-> Every commit push also uploads a fresh build artifact (`LightWars-AR-Offline-debug-apk`) under [**Actions → Build Android APK**](https://github.com/mohantapuspanjali74-hub/LightWars-AR-Offline/actions).
+> Every commit push uploads a fresh **`fps-Ar-offline`** artifact containing **`fps-Ar-offline.apk`** under [**Actions → Build Android APK**](https://github.com/mohantapuspanjali74-hub/LightWars-AR-Offline/actions).
 
 ---
 
 ## 2. Print or Display the Shared Origin Marker (`calibration_marker.png`)
 
-LightWars AR aligns every phone into the **same 3D arena `(0, 0, 0)`** completely offline — **no Cloud Anchors or internet needed**.
+**fps Ar offline** aligns every phone into the **same 3D arena `(0, 0, 0)`** completely offline — **no Cloud Anchors or internet needed**.
 
 - **Option A — Print it:** Download [`calibration_marker.png`](calibration_marker.png) from the repo root and print it flat on matte white paper at **`20 cm × 20 cm`** (about 8 in × 8 in). Tape it flat on the floor or a central table.
 - **Option B — Second Screen:** Open **Main Menu → How to Calibrate** inside the app on a spare phone/tablet (or open `calibration_marker.png` full-screen with brightness turned up) and lay it flat on the floor/table.

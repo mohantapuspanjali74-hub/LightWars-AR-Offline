@@ -145,10 +145,15 @@ class WeaponsCombatAiAudioTest {
     @Test
     fun droneWaveManager_advancesWavesAndStrafes() {
         val mgr = DroneWaveManager()
-        mgr.startWaves(nowMs = 0L)
+        mgr.startWaves(nearestWallDepthMeters = 2.5f, nowMs = 0L)
         assertEquals(1, mgr.state.value.waveNumber)
         val initialCount = mgr.state.value.drones.size
         assertTrue(initialCount >= 3)
+        // Clamped 0.6m closer than 2.5m wall => |z| <= 1.9m (+0.05 float margin), enlarged hitbox >= 0.40m
+        mgr.state.value.drones.forEach { d ->
+            assertTrue("Drone spawned behind wall at z=${d.position.z}", kotlin.math.abs(d.position.z) <= 1.95f)
+            assertTrue("Drone hitbox too small: ${d.radiusMeters}", d.radiusMeters >= 0.40f)
+        }
 
         val before = mgr.state.value.drones.first().position
         mgr.tick(0.2f, nowMs = 200L)

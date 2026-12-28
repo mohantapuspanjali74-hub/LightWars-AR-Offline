@@ -9,16 +9,20 @@ import java.nio.ByteOrder
 /**
  * Real-world wall/cover occlusion checker backed by ARCore's 16-bit depth image.
  *
- * Uses [Frame.acquireDepthImage16Bits] (full unsigned uint16 millimeters, 0..65535 mm)
- * and always closes the native [Image] immediately to avoid exhausting ARCore's image pool.
+ * Uses [Frame.acquireDepthImage16Bits] with 13-bit millimeter decoding (`rawSample and 0x1FFF`),
+ * 3x3 median sampling at the properly rotated center UV coordinate, invalid/noise rejection
+ * (`<= 0.30m` or `> 15.0m` ignored as "no obstacle"), and a generous `0.45m` cover tolerance
+ * so shots against drones or players in front of walls are never falsely blocked.
+ *
+ * Always closes the native [Image] immediately in `finally` to avoid exhausting ARCore's pool.
  */
 class DepthOcclusionChecker(
     private val defaultToleranceMeters: Float = DEFAULT_TOLERANCE_METERS
 ) {
     /**
-     * Queries the real-world depth at normalized screen coordinate ([normX], [normY])
-     * — defaulting to screen center `(0.5f, 0.5f)` — and returns distance in meters, or
-     * null if depth is unavailable, invalid (`0`), or out of range.
+     * Queries a 3x3 median real-world depth sample around normalized screen coordinate
+     * ([normX], [normY]) — defaulting to screen center `(0.5f, 0.5f)` — and returns distance
+     * in meters, or `null` if depth is unavailable, invalid, or outside `(0.30m, 15.0m]`.
      */
     fun sampleDepthMeters(
         frame: Frame,
@@ -44,16 +48,26 @@ class DepthOcclusionChecker(
             )
 
             val plane = depthImage.planes.firstOrNull() ?: return null
-            val px = (texCoords[0] * depthImage.width).toInt().coerceIn(0, depthImage.width - 1)
-            val py = (texCoords[1] * depthImage.height).toInt().coerceIn(0, depthImage.height - 1)
+            val width = depthImage.width
+            val height = depthImage.height
+            if (width <= 0 || height <= 0) return null
 
+            val centerX = (texCoords[0] * width).toInt().coerceIn(0, width - 1)
+            val centerY = (texCoords[1] * height).toInt().coerceIn(0, height - 1)
             val byteBuffer = plane.buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
-            val byteOffset = py * plane.rowStride + px * plane.pixelStride
-            if (byteOffset < 0 || byteOffset + 1 >= byteBuffer.limit()) return null
 
-            val rawShort = byteBuffer.getShort(byteOffset)
-            val mm = decodeDepth16Mm(rawShort)
-            if (mm <= 0) null else mm / 1000f
+            val samplesMm = ArrayList<Int>(9)
+            for (dy in -1..1) {
+                val py = (centerY + dy).coerceIn(0, height - 1)
+                for (dx in -1..1) {
+                    val px = (centerX + dx).coerceIn(0, width - 1)
+                    val byteOffset = py * plane.rowStride + px * plane.pixelStride
+                    if (byteOffset < 0 || byteOffset + 1 >= byteBuffer.limit()) continue
+                    val rawShort = byteBuffer.getShort(byteOffset)
+                    samplesMm.add(decodeDepth16Mm(rawShort))
+                }
+            }
+            computeMedianDepthMeters(samplesMm)
         } catch (_: Throwable) {
             null
         } finally {
@@ -87,19 +101,42 @@ class DepthOcclusionChecker(
     companion object {
         const val CENTER_X = 0.5f
         const val CENTER_Y = 0.5f
-        const val DEFAULT_TOLERANCE_METERS = 0.15f
-        const val MIN_VALID_DEPTH_METERS = 0.05f
+        const val DEFAULT_TOLERANCE_METERS = 0.45f
+        const val MIN_VALID_DEPTH_METERS = 0.30f
+        const val MAX_VALID_DEPTH_METERS = 15.0f
 
         /**
-         * Decodes an unsigned 16-bit little-endian ARCore `acquireDepthImage16Bits()` pixel
-         * into millimeters (`0..65535`). A value of `0` indicates no valid depth estimate.
+         * Extracts depth in millimeters using the 13-bit DEPTH16 mask (`rawSample and 0x1FFF`).
+         * A value of `0` indicates no valid depth estimate.
          */
-        fun decodeDepth16Mm(rawSample: Short): Int = rawSample.toInt() and 0xFFFF
+        fun decodeDepth16Mm(rawSample: Short): Int = rawSample.toInt() and 0x1FFF
+
+        /**
+         * Filters out invalid/noise samples (`<= 0.30m` or `> 15.0m`) and returns the median
+         * distance in meters, or `null` when no valid readings remain (treated as "no obstacle").
+         */
+        fun computeMedianDepthMeters(samplesMm: List<Int>): Float? {
+            val validMeters = samplesMm
+                .asSequence()
+                .filter { it > 0 }
+                .map { it / 1000f }
+                .filter { it.isFinite() && it > MIN_VALID_DEPTH_METERS && it <= MAX_VALID_DEPTH_METERS }
+                .sorted()
+                .toList()
+            if (validMeters.isEmpty()) return null
+            val mid = validMeters.size / 2
+            return if (validMeters.size % 2 == 1) {
+                validMeters[mid]
+            } else {
+                (validMeters[mid - 1] + validMeters[mid]) * 0.5f
+            }
+        }
 
         /**
          * Pure-Kotlin occlusion evaluator (unit-testable on JVM).
-         * Flags the shot as blocked when real-world cover is strictly closer than
-         * `targetDistanceMeters - toleranceMeters` (default `0.15m` tolerance).
+         * Never blocks on `null`, `0`, `<= 0.30m`, or `> 15.0m`.
+         * Flags the shot as blocked only when a real wall is strictly closer than
+         * `targetDistanceMeters - toleranceMeters` (default `0.45m` tolerance).
          */
         fun evaluateOcclusion(
             wallDistanceMeters: Float?,
@@ -113,7 +150,8 @@ class DepthOcclusionChecker(
             val safeTargetDist = targetDistanceMeters.coerceAtLeast(0f)
             val isValidWall = wallDistanceMeters != null &&
                 wallDistanceMeters.isFinite() &&
-                wallDistanceMeters >= MIN_VALID_DEPTH_METERS
+                wallDistanceMeters > MIN_VALID_DEPTH_METERS &&
+                wallDistanceMeters <= MAX_VALID_DEPTH_METERS
             val isBlocked = isValidWall && (wallDistanceMeters!! + toleranceMeters) < safeTargetDist
 
             return if (isBlocked) {

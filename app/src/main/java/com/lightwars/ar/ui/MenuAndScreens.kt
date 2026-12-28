@@ -129,11 +129,11 @@ fun SplashPermissionsScreen(
                 drawCircle(NeonCyan.copy(alpha = pulse), radius = 9f, center = c)
             }
             Text(
-                text = "LIGHTWARS AR",
+                text = "fps Ar offline",
                 color = TextPrimary,
                 fontSize = 32.sp,
                 fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 3.sp
+                letterSpacing = 2.sp
             )
             Text(
                 text = "ZERO-INTERNET LAN SHOOTER • v$versionName",
@@ -259,12 +259,12 @@ fun MainMenuScreen(
                     letterSpacing = 1.4.sp
                 )
                 Text(
-                    text = "LIGHTWARS\nAR OFFLINE",
+                    text = "fps Ar offline",
                     color = TextPrimary,
                     fontSize = 32.sp,
                     fontWeight = FontWeight.ExtraBold,
                     lineHeight = 36.sp,
-                    letterSpacing = 1.5.sp
+                    letterSpacing = 1.2.sp
                 )
                 Text(
                     text = "Local Wi-Fi / Hotspot FPS • Zero Internet • v$versionName",

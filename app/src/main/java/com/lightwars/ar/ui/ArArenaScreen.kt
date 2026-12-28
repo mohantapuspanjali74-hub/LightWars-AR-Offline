@@ -48,6 +48,8 @@ import com.lightwars.ar.ar.ARSessionController
 import com.lightwars.ar.ar.ArMode
 import com.lightwars.ar.ar.ArSessionUiState
 import com.lightwars.ar.ar.CalibrationState
+import com.lightwars.ar.ar.DepthOcclusionChecker
+import com.lightwars.ar.ar.DepthSource
 import com.lightwars.ar.ar.NoArSimulationController
 import com.lightwars.ar.ar.Vec3
 import com.lightwars.ar.audio.SoundEffect
@@ -150,11 +152,20 @@ fun ArArenaScreen(
     var shotsHit by remember { mutableIntStateOf(0) }
     var headshotsCount by remember { mutableIntStateOf(0) }
 
+    var wallBlockWarning by remember { mutableStateOf<String?>(null) }
+    var wallBlockWarningUntilMs by remember { mutableLongStateOf(0L) }
+
     val rng = remember { Random(2026) }
 
     LaunchedEffect(settings.hapticsEnabled, settings.depthOcclusionEnabled) {
         haptics.enabled = settings.hapticsEnabled
         arController.setDepthOcclusionEnabled(settings.depthOcclusionEnabled)
+    }
+
+    LaunchedEffect(uiState.centerDepthMeters, settings.depthOcclusionEnabled) {
+        droneManager.updateNearestWallDepth(
+            if (settings.depthOcclusionEnabled) uiState.centerDepthMeters else null
+        )
     }
 
     LaunchedEffect(matchSnap.config.mode, matchSnap.players.size) {
@@ -163,7 +174,9 @@ fun ArArenaScreen(
         if (isActivePvp) {
             droneManager.clear()
         } else if (droneState.drones.isEmpty()) {
-            droneManager.startWaves()
+            droneManager.startWaves(
+                nearestWallDepthMeters = if (settings.depthOcclusionEnabled) uiState.centerDepthMeters else null
+            )
         }
     }
 
@@ -247,15 +260,20 @@ fun ArArenaScreen(
                 val occl = if (!settings.depthOcclusionEnabled) {
                     null
                 } else if (mode == ArMode.LIVE_AR) {
-                    arController.testCenterShotOcclusion(shot.weapon.maxRangeMeters.coerceAtMost(20f))
+                    arController.testCenterShotOcclusion(shot.weapon.maxRangeMeters.coerceAtMost(15f))
                 } else {
                     simController.testCenterShotOcclusion()
                 }
-                val wallLimit = if (occl?.isBlocked == true) occl.wallDistanceMeters ?: 99f else shot.weapon.maxRangeMeters
+                val validWallDepth = occl
+                    ?.takeIf { it.source != DepthSource.UNAVAILABLE }
+                    ?.wallDistanceMeters
+                    ?.takeIf { it > DepthOcclusionChecker.MIN_VALID_DEPTH_METERS && it <= DepthOcclusionChecker.MAX_VALID_DEPTH_METERS }
+                val wallLimit = if (occl?.isBlocked == true && validWallDepth != null) validWallDepth else shot.weapon.maxRangeMeters
 
                 var totalHitDamage = 0
                 var anyHeadshot = false
                 var anyElim = false
+                var blockedRealWallDist: Float? = null
                 var tracerEndWorld = pose.position + pose.forward * wallLimit.coerceAtMost(14f)
 
                 shot.rays.forEach { rayDir ->
@@ -269,8 +287,8 @@ fun ArArenaScreen(
                     }.minByOrNull { it.distanceMeters }
 
                     val bestHit = listOfNotNull(droneHit, playerHit).minByOrNull { it.distanceMeters }
-                    val blockedByCover = bestHit != null && occl?.wallDistanceMeters != null &&
-                        (occl.wallDistanceMeters + 0.15f) < bestHit.distanceMeters
+                    val blockedByCover = bestHit != null && validWallDepth != null &&
+                        (validWallDepth + DepthOcclusionChecker.DEFAULT_TOLERANCE_METERS) < bestHit.distanceMeters
 
                     if (bestHit != null && !blockedByCover) {
                         val isCrit = bestHit.zone == HitZone.HEAD
@@ -296,7 +314,8 @@ fun ArArenaScreen(
                         } else {
                             lanEngine.reportHit(bestHit.targetId, dmg, isCrit)
                         }
-                    } else if (occl?.isBlocked == true) {
+                    } else if (blockedByCover && validWallDepth != null) {
+                        blockedRealWallDist = validWallDepth
                         if (sparks.size < maxParticles) {
                             repeat(if (shot.weapon.id == WeaponId.ION_SCATTER) 8 else 4) {
                                 val ang = rng.nextFloat() * 2f * PI.toFloat()
@@ -307,7 +326,7 @@ fun ArArenaScreen(
                             }
                         }
                         if (totalHitDamage == 0 && floatingNumbers.size < 10) {
-                            floatingNumbers.add(FloatingDamageVfx("BLOCKED", 0.5f, 0.44f, PlasmaRose))
+                            floatingNumbers.add(FloatingDamageVfx("WALL COVER", 0.5f, 0.44f, PlasmaRose))
                         }
                     }
 
@@ -322,6 +341,11 @@ fun ArArenaScreen(
                             widthPx = if (shot.weapon.id == WeaponId.PLASMA_SNIPER) 6f else 3f
                         )
                     )
+                }
+
+                if (blockedRealWallDist != null && totalHitDamage == 0) {
+                    wallBlockWarning = "SHOT BLOCKED BY WALL (%.1fm)".format(blockedRealWallDist)
+                    wallBlockWarningUntilMs = nowMs + 1_600L
                 }
 
                 if (totalHitDamage > 0) {
@@ -527,8 +551,9 @@ fun ArArenaScreen(
         }
 
         // Dynamic center crosshair + hitmarkers
+        val wallWarningActive = wallBlockWarning != null && nowMs < wallBlockWarningUntilMs
         val reticleColor = when {
-            uiState.lastOcclusion?.isBlocked == true -> PlasmaRose
+            wallWarningActive -> PlasmaRose
             combatState.isSpawnShieldActive -> NeonCyan
             else -> Color(weaponState.spec.boltColorHex)
         }
@@ -538,9 +563,29 @@ fun ArArenaScreen(
             isAds = weaponState.isAdsActive,
             hitMarker = hitMarkerKind,
             hitMarkerAlpha = hitMarkerAlpha,
-            depthMeters = uiState.centerDepthMeters,
+            depthMeters = if (settings.depthOcclusionEnabled) uiState.centerDepthMeters else null,
             modifier = Modifier.align(Alignment.Center)
         )
+
+        if (wallWarningActive) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(top = 92.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(VoidBlack.copy(alpha = 0.85f))
+                    .border(1.dp, PlasmaRose, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = wallBlockWarning.orEmpty(),
+                    color = PlasmaRose,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        }
 
         // Respawn countdown banner
         if (!combatState.isAlive && !showScoreboard) {
