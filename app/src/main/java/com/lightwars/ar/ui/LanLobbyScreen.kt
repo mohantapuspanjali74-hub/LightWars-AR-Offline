@@ -61,11 +61,14 @@ import kotlinx.coroutines.launch
 
 private enum class LobbyTab { HOST, JOIN, SOLO }
 
+enum class LobbyInitialTab { HOST, JOIN, SOLO }
+
 @Composable
 fun LanLobbyScreen(
     lanEngine: HybridLanEngine,
     discoveryManager: LanDiscoveryManager,
     defaultPlayerName: String,
+    initialTab: LobbyInitialTab = LobbyInitialTab.HOST,
     onBack: () -> Unit,
     onEnterArena: (useSimulation: Boolean) -> Unit
 ) {
@@ -75,7 +78,15 @@ fun LanLobbyScreen(
     val hosts by discoveryManager.discoveredHosts.collectAsState()
     val connError by lanEngine.connectionError.collectAsState()
 
-    var activeTab by remember { mutableStateOf(LobbyTab.HOST) }
+    var activeTab by remember(initialTab) {
+        mutableStateOf(
+            when (initialTab) {
+                LobbyInitialTab.HOST -> LobbyTab.HOST
+                LobbyInitialTab.JOIN -> LobbyTab.JOIN
+                LobbyInitialTab.SOLO -> LobbyTab.SOLO
+            }
+        )
+    }
     var playerName by remember { mutableStateOf(defaultPlayerName) }
     var manualIp by remember { mutableStateOf("") }
     var manualNotice by remember { mutableStateOf<String?>(null) }
@@ -236,14 +247,21 @@ fun LanLobbyScreen(
                     }
 
                     LobbyTab.JOIN -> {
-                        Text("DISCOVERED HOSTS (UDP + NSD)", color = TextMuted, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                        if (hosts.isEmpty()) {
-                            Text(
-                                text = "Scanning Wi-Fi / Hotspot broadcasts...",
-                                color = TextMuted,
-                                fontSize = 12.sp
-                            )
-                        } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            LanScanningRadar()
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("LAN SERVER BROWSER", color = SignalGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                                Text(
+                                    text = if (hosts.isEmpty()) "Scanning hotspot/Wi-Fi (UDP + NSD)..." else "${hosts.size} active room(s) found",
+                                    color = TextMuted,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                        if (hosts.isNotEmpty()) {
                             hosts.forEach { host ->
                                 HostRow(host = host) {
                                     scope.launch {

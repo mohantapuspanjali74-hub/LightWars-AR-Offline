@@ -2,12 +2,14 @@ package com.lightwars.ar
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,19 +30,34 @@ import com.lightwars.ar.combat.HapticsController
 import com.lightwars.ar.network.HybridLanEngine
 import com.lightwars.ar.network.LanDiscoveryManager
 import com.lightwars.ar.network.PlayerPosePacket
-import com.lightwars.ar.settings.GameSettings
+import com.lightwars.ar.settings.SettingsRepository
 import com.lightwars.ar.ui.ArArenaScreen
+import com.lightwars.ar.ui.ArmoryScreen
+import com.lightwars.ar.ui.HowToCalibrateScreen
 import com.lightwars.ar.ui.LanLobbyScreen
-import com.lightwars.ar.ui.StarterHomeScreen
+import com.lightwars.ar.ui.LobbyInitialTab
+import com.lightwars.ar.ui.MainMenuScreen
+import com.lightwars.ar.ui.SettingsScreen
+import com.lightwars.ar.ui.SplashPermissionsScreen
 import com.lightwars.ar.ui.theme.LightWarsTheme
 import com.lightwars.ar.weapons.WeaponController
+import com.lightwars.ar.weapons.WeaponId
 import kotlin.math.atan2
 
-private enum class AppDestination { MENU, LOBBY, LIVE_AR, SIM_AR }
+private enum class AppDestination {
+    SPLASH,
+    MENU,
+    LOBBY,
+    ARMORY,
+    CALIBRATE_GUIDE,
+    SETTINGS,
+    LIVE_AR,
+    SIM_AR
+}
 
 /**
- * Landscape-locked host Activity for LightWars AR Offline.
- * Coordinates AR session, offline LAN engine, weapons, combat, AI drones, haptics, and synth audio.
+ * Landscape-locked host Activity wiring the complete Milestone 5 navigation flow,
+ * persistent SettingsRepository, offline LAN engine, AR session, combat, drones, and synth audio.
  */
 class MainActivity : ComponentActivity() {
     private var installRequested = false
@@ -48,23 +65,26 @@ class MainActivity : ComponentActivity() {
     private lateinit var discoveryManager: LanDiscoveryManager
     private lateinit var soundEngine: SynthSoundEngine
     private lateinit var haptics: HapticsController
+    private lateinit var settingsRepo: SettingsRepository
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         hideSystemBars()
 
+        settingsRepo = SettingsRepository(applicationContext)
+        val initialSettings = settingsRepo.current
         val arStatus = ArAvailabilityChecker.check(this)
-        val settings = GameSettings()
+
         val arController = ARSessionController(applicationContext)
         val simController = NoArSimulationController()
         val weaponController = WeaponController()
-        val combatController = CombatController(callsign = settings.playerCallsign)
+        val combatController = CombatController(callsign = initialSettings.playerCallsign)
         val droneManager = DroneWaveManager()
         discoveryManager = LanDiscoveryManager(applicationContext)
-        lanEngine = HybridLanEngine(localPlayerNameInitial = settings.playerCallsign)
+        lanEngine = HybridLanEngine(localPlayerNameInitial = initialSettings.playerCallsign)
         soundEngine = SynthSoundEngine(applicationContext)
-        haptics = HapticsController(applicationContext, enabled = settings.hapticsEnabled)
+        haptics = HapticsController(applicationContext, enabled = initialSettings.hapticsEnabled)
 
         lanEngine.setPoseProvider {
             val arPose = arController.uiState.value.cameraPoseShared
@@ -83,59 +103,71 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             LightWarsTheme {
-                var destination by remember { mutableStateOf(AppDestination.MENU) }
-                var cameraNotice by remember { mutableStateOf<String?>(null) }
+                val settings by settingsRepo.settings.collectAsState()
+                var destination by remember { mutableStateOf(AppDestination.SPLASH) }
+                var previousBeforeSettings by remember { mutableStateOf(AppDestination.MENU) }
+                var lobbyTab by remember { mutableStateOf(LobbyInitialTab.HOST) }
+                var defaultWeapon by remember { mutableStateOf(WeaponId.LIGHT_RIFLE) }
 
-                val permissionLauncher = rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.RequestPermission()
-                ) { granted ->
-                    arController.onCameraPermissionChanged(granted)
-                    if (granted) {
-                        cameraNotice = null
-                        if (ensureArCoreReady()) {
-                            destination = AppDestination.LIVE_AR
-                        } else {
-                            cameraNotice = "ARCore not installed yet — switched to No-AR Simulation."
-                            destination = AppDestination.SIM_AR
-                        }
-                    } else {
-                        cameraNotice = "Camera permission denied — use No-AR Simulation Mode or grant access."
-                    }
+                var cameraGranted by remember { mutableStateOf(hasCameraPermission()) }
+                var wifiReady by remember { mutableStateOf(hasNearbyWifiPermission()) }
+
+                val multiPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestMultiplePermissions()
+                ) { results ->
+                    cameraGranted = results[Manifest.permission.CAMERA] == true || hasCameraPermission()
+                    wifiReady = hasNearbyWifiPermission()
+                    arController.onCameraPermissionChanged(cameraGranted)
                 }
 
-                val launchLiveAr: () -> Unit = {
-                    val granted = ContextCompat.checkSelfPermission(
-                        this@MainActivity,
-                        Manifest.permission.CAMERA
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (granted) {
-                        arController.onCameraPermissionChanged(true)
-                        if (ensureArCoreReady()) {
-                            cameraNotice = null
-                            destination = AppDestination.LIVE_AR
-                        } else {
-                            cameraNotice = "ARCore unavailable — running No-AR Simulation Mode."
-                            destination = AppDestination.SIM_AR
-                        }
+                val launchArena: (Boolean) -> Unit = { forceSim ->
+                    haptics.enabled = settings.hapticsEnabled
+                    weaponController.selectWeapon(defaultWeapon)
+                    if (!forceSim && cameraGranted && ensureArCoreReady()) {
+                        destination = AppDestination.LIVE_AR
                     } else {
-                        permissionLauncher.launch(Manifest.permission.CAMERA)
+                        destination = AppDestination.SIM_AR
                     }
                 }
 
                 when (destination) {
-                    AppDestination.MENU -> StarterHomeScreen(
+                    AppDestination.SPLASH -> SplashPermissionsScreen(
+                        cameraGranted = cameraGranted,
+                        wifiReady = wifiReady,
+                        arStatus = arStatus,
+                        versionName = BuildConfig.VERSION_NAME,
+                        onRequestPermissions = {
+                            val perms = mutableListOf(Manifest.permission.CAMERA)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                perms.add(Manifest.permission.NEARBY_WIFI_DEVICES)
+                            }
+                            multiPermissionLauncher.launch(perms.toTypedArray())
+                        },
+                        onContinue = { destination = AppDestination.MENU }
+                    )
+
+                    AppDestination.MENU -> MainMenuScreen(
                         arStatus = arStatus,
                         settings = settings,
                         versionName = BuildConfig.VERSION_NAME,
-                        cameraNotice = cameraNotice,
-                        onEnterLiveAr = launchLiveAr,
-                        onEnterSimulation = {
-                            cameraNotice = null
-                            destination = AppDestination.SIM_AR
-                        },
-                        onOpenLobby = {
-                            cameraNotice = null
+                        onHostLan = {
+                            lobbyTab = LobbyInitialTab.HOST
                             destination = AppDestination.LOBBY
+                        },
+                        onJoinLan = {
+                            lobbyTab = LobbyInitialTab.JOIN
+                            destination = AppDestination.LOBBY
+                        },
+                        onSoloWaves = {
+                            lanEngine.startSoloDroneWaves(settings.playerCallsign)
+                            droneManager.startWaves()
+                            launchArena(false)
+                        },
+                        onOpenArmory = { destination = AppDestination.ARMORY },
+                        onOpenCalibrateGuide = { destination = AppDestination.CALIBRATE_GUIDE },
+                        onOpenSettings = {
+                            previousBeforeSettings = AppDestination.MENU
+                            destination = AppDestination.SETTINGS
                         }
                     )
 
@@ -143,14 +175,40 @@ class MainActivity : ComponentActivity() {
                         lanEngine = lanEngine,
                         discoveryManager = discoveryManager,
                         defaultPlayerName = settings.playerCallsign,
+                        initialTab = lobbyTab,
                         onBack = { destination = AppDestination.MENU },
-                        onEnterArena = { useSim ->
-                            if (useSim) destination = AppDestination.SIM_AR else launchLiveAr()
-                        }
+                        onEnterArena = { useSim -> launchArena(useSim) }
+                    )
+
+                    AppDestination.ARMORY -> ArmoryScreen(
+                        defaultWeapon = defaultWeapon,
+                        onSelectDefault = { selected ->
+                            defaultWeapon = selected
+                            weaponController.selectWeapon(selected)
+                        },
+                        onBack = { destination = AppDestination.MENU }
+                    )
+
+                    AppDestination.CALIBRATE_GUIDE -> HowToCalibrateScreen(
+                        onBack = { destination = AppDestination.MENU }
+                    )
+
+                    AppDestination.SETTINGS -> SettingsScreen(
+                        settings = settings,
+                        onUpdate = { transform ->
+                            settingsRepo.update(transform)
+                            haptics.enabled = settingsRepo.current.hapticsEnabled
+                        },
+                        onReset = {
+                            settingsRepo.resetDefaults()
+                            haptics.enabled = settingsRepo.current.hapticsEnabled
+                        },
+                        onBack = { destination = previousBeforeSettings }
                     )
 
                     AppDestination.LIVE_AR -> ArArenaScreen(
                         mode = ArMode.LIVE_AR,
+                        settings = settings,
                         arController = arController,
                         simController = simController,
                         lanEngine = lanEngine,
@@ -159,11 +217,17 @@ class MainActivity : ComponentActivity() {
                         droneManager = droneManager,
                         soundEngine = soundEngine,
                         haptics = haptics,
-                        onExit = { destination = AppDestination.MENU }
+                        onOpenSettings = {
+                            previousBeforeSettings = AppDestination.LIVE_AR
+                            destination = AppDestination.SETTINGS
+                        },
+                        onReturnToLobby = { destination = AppDestination.LOBBY },
+                        onExitToMenu = { destination = AppDestination.MENU }
                     )
 
                     AppDestination.SIM_AR -> ArArenaScreen(
                         mode = ArMode.SIMULATION_NO_AR,
+                        settings = settings,
                         arController = arController,
                         simController = simController,
                         lanEngine = lanEngine,
@@ -172,7 +236,12 @@ class MainActivity : ComponentActivity() {
                         droneManager = droneManager,
                         soundEngine = soundEngine,
                         haptics = haptics,
-                        onExit = { destination = AppDestination.MENU }
+                        onOpenSettings = {
+                            previousBeforeSettings = AppDestination.SIM_AR
+                            destination = AppDestination.SETTINGS
+                        },
+                        onReturnToLobby = { destination = AppDestination.LOBBY },
+                        onExitToMenu = { destination = AppDestination.MENU }
                     )
                 }
             }
@@ -186,6 +255,16 @@ class MainActivity : ComponentActivity() {
         soundEngine.release()
         super.onDestroy()
     }
+
+    private fun hasCameraPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    private fun hasNearbyWifiPermission(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.NEARBY_WIFI_DEVICES) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
 
     private fun ensureArCoreReady(): Boolean {
         return try {

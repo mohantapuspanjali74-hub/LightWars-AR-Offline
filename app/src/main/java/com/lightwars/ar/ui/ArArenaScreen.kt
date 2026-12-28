@@ -15,8 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,6 +22,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,6 +32,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -56,16 +57,18 @@ import com.lightwars.ar.combat.CombatDefaults
 import com.lightwars.ar.combat.HapticsController
 import com.lightwars.ar.combat.HitZone
 import com.lightwars.ar.combat.HitboxSystem
+import com.lightwars.ar.network.GameMode
 import com.lightwars.ar.network.HybridLanEngine
 import com.lightwars.ar.network.LaserTracer
+import com.lightwars.ar.network.MatchPhase
 import com.lightwars.ar.network.PlayerPosePacket
 import com.lightwars.ar.network.Team
+import com.lightwars.ar.settings.GameSettings
 import com.lightwars.ar.ui.theme.AmberWarn
 import com.lightwars.ar.ui.theme.NeonCyan
 import com.lightwars.ar.ui.theme.PlasmaRose
 import com.lightwars.ar.ui.theme.SignalGreen
 import com.lightwars.ar.ui.theme.SlateSurface
-import com.lightwars.ar.ui.theme.SlateSurfaceRaised
 import com.lightwars.ar.ui.theme.TextMuted
 import com.lightwars.ar.ui.theme.TextPrimary
 import com.lightwars.ar.ui.theme.VoidBlack
@@ -83,9 +86,20 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
+/**
+ * Complete Tactical AR Arena HUD (75%+ camera view unobstructed, notch/safe-area aware):
+ * - Center dynamic crosshair + hitmarkers (white hit, gold headshot, red kill)
+ * - Directional curved red damage arc + low-HP edge vignette
+ * - Top bar: Match timer, team scores / Wave #, LAN ping badge, Pause, one-tap Re-Sync
+ * - Top-right: Auto-fading 4-line Killfeed
+ * - Bottom-left (or swapped if left-handed): Segmented glowing HP + Shield + rotating AR Motion Radar
+ * - Bottom-right (or swapped): Active weapon readout, digital ammo/heat gauge, FIRE/ADS/RELOAD/SWAP
+ * - AR Calibration Overlay, Pause Overlay, and End-of-Match Scoreboard
+ */
 @Composable
 fun ArArenaScreen(
     mode: ArMode,
+    settings: GameSettings,
     arController: ARSessionController,
     simController: NoArSimulationController,
     lanEngine: HybridLanEngine,
@@ -94,7 +108,9 @@ fun ArArenaScreen(
     droneManager: DroneWaveManager,
     soundEngine: SynthSoundEngine,
     haptics: HapticsController,
-    onExit: () -> Unit
+    onOpenSettings: () -> Unit,
+    onReturnToLobby: () -> Unit,
+    onExitToMenu: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val arState by arController.uiState.collectAsState()
@@ -106,33 +122,66 @@ fun ArArenaScreen(
     val matchSnap by lanEngine.matchManager.snapshot.collectAsState()
 
     val uiState = if (mode == ArMode.LIVE_AR) arState else simState
+    val hudOpacity = settings.clampedHudOpacity()
+    val maxParticles = settings.graphicsQuality.maxParticles
 
     val trails = remember { mutableStateListOf<LaserTrailVfx>() }
     val sparks = remember { mutableStateListOf<SparkParticleVfx>() }
     val floatingNumbers = remember { mutableStateListOf<FloatingDamageVfx>() }
+    val killfeed = remember { mutableStateListOf<KillfeedEntry>() }
+
+    var nextKillId by remember { mutableLongStateOf(1L) }
     var swayTime by remember { mutableFloatStateOf(0f) }
     var muzzleFlash by remember { mutableFloatStateOf(0f) }
     var triggerHeld by remember { mutableStateOf(false) }
-    var muted by remember { mutableStateOf(false) }
     var lowHpWarnTimer by remember { mutableFloatStateOf(0f) }
+
+    var hitMarkerKind by remember { mutableStateOf(HitMarkerKind.NONE) }
+    var hitMarkerAlpha by remember { mutableFloatStateOf(0f) }
+    var damageArcAngle by remember { mutableStateOf<Float?>(null) }
+    var damageArcAlpha by remember { mutableFloatStateOf(0f) }
+
+    var paused by remember { mutableStateOf(false) }
+    var showScoreboard by remember { mutableStateOf(false) }
+    var calibrationOverlayHidden by remember { mutableStateOf(false) }
+
+    var shotsFired by remember { mutableIntStateOf(0) }
+    var shotsHit by remember { mutableIntStateOf(0) }
+    var headshotsCount by remember { mutableIntStateOf(0) }
+
     val rng = remember { Random(2026) }
 
-    // Ensure waves and spawn shield start cleanly when entering arena
     LaunchedEffect(Unit) {
+        haptics.enabled = settings.hapticsEnabled
         combatController.spawn()
         if (droneState.drones.isEmpty()) {
             droneManager.startWaves()
         }
     }
 
+    LaunchedEffect(matchSnap.phase) {
+        if (matchSnap.phase == MatchPhase.MATCH_ENDED) {
+            showScoreboard = true
+        }
+    }
+
+    val cycleWeapon: () -> Unit = {
+        val list = WeaponRegistry.all
+        val idx = list.indexOfFirst { it.id == weaponState.spec.id }
+        val next = list[(idx + 1) % list.size]
+        weaponController.selectWeapon(next.id)
+    }
+
     val fireActiveWeapon: () -> Unit = {
-        if (combatState.isAlive) {
+        if (combatState.isAlive && !paused && !showScoreboard) {
             val nowMs = System.currentTimeMillis()
             val pose = uiState.cameraPoseShared
             val shot = weaponController.tryFire(pose.forward, nowMs)
             if (shot != null) {
+                shotsFired += 1
                 muzzleFlash = shot.muzzleFlashIntensity
                 val boltColor = Color(shot.weapon.boltColorHex)
+                val vol = settings.effectiveSfxVolume()
 
                 val sfx = when (shot.weapon.id) {
                     WeaponId.LIGHT_RIFLE -> SoundEffect.FIRE_RIFLE
@@ -140,20 +189,20 @@ fun ArArenaScreen(
                     WeaponId.PLASMA_SNIPER -> SoundEffect.FIRE_SNIPER
                     WeaponId.PULSE_PISTOL -> SoundEffect.FIRE_PULSE
                 }
-                soundEngine.play(sfx)
+                soundEngine.play(sfx, vol)
 
-                // Check center-screen real-world depth cover occlusion
-                val occl = if (mode == ArMode.LIVE_AR) {
+                val occl = if (!settings.depthOcclusionEnabled) {
+                    null
+                } else if (mode == ArMode.LIVE_AR) {
                     arController.testCenterShotOcclusion(shot.weapon.maxRangeMeters.coerceAtMost(20f))
                 } else {
                     simController.testCenterShotOcclusion()
                 }
-                val wallLimit = if (occl.isBlocked) occl.wallDistanceMeters ?: 99f else shot.weapon.maxRangeMeters
+                val wallLimit = if (occl?.isBlocked == true) occl.wallDistanceMeters ?: 99f else shot.weapon.maxRangeMeters
 
                 var totalHitDamage = 0
                 var anyHeadshot = false
                 var anyElim = false
-                var hitEndNorm = Offset(0.5f, 0.5f)
                 var tracerEndWorld = pose.position + pose.forward * wallLimit.coerceAtMost(14f)
 
                 shot.rays.forEach { rayDir ->
@@ -167,7 +216,7 @@ fun ArArenaScreen(
                     }.minByOrNull { it.distanceMeters }
 
                     val bestHit = listOfNotNull(droneHit, playerHit).minByOrNull { it.distanceMeters }
-                    val blockedByCover = bestHit != null && occl.wallDistanceMeters != null &&
+                    val blockedByCover = bestHit != null && occl?.wallDistanceMeters != null &&
                         (occl.wallDistanceMeters + 0.15f) < bestHit.distanceMeters
 
                     if (bestHit != null && !blockedByCover) {
@@ -183,57 +232,54 @@ fun ArArenaScreen(
                                 anyElim = true
                                 combatController.recordElimination()
                                 lanEngine.reportHit(bestHit.targetId, dmg, isCrit)
+                                killfeed.add(
+                                    KillfeedEntry(
+                                        id = nextKillId++,
+                                        text = "${settings.playerCallsign} ▸ ${bestHit.targetId.uppercase()}" + if (isCrit) " [HS]" else "",
+                                        accent = if (isCrit) AmberWarn else SignalGreen
+                                    )
+                                )
                             }
                         } else {
                             lanEngine.reportHit(bestHit.targetId, dmg, isCrit)
                         }
-                    } else if (occl.isBlocked) {
-                        // Spawn wall-impact sparks at center crosshair
-                        repeat(if (shot.weapon.id == WeaponId.ION_SCATTER) 10 else 6) {
-                            val ang = rng.nextFloat() * 2f * PI.toFloat()
-                            val spd = 0.25f + rng.nextFloat() * 0.45f
-                            sparks.add(
-                                SparkParticleVfx(
-                                    xNorm = 0.5f,
-                                    yNorm = 0.5f,
-                                    vxNorm = cos(ang) * spd,
-                                    vyNorm = sin(ang) * spd - 0.12f,
-                                    color = if (it % 2 == 0) AmberWarn else boltColor
+                    } else if (occl?.isBlocked == true) {
+                        if (sparks.size < maxParticles) {
+                            repeat(if (shot.weapon.id == WeaponId.ION_SCATTER) 8 else 4) {
+                                val ang = rng.nextFloat() * 2f * PI.toFloat()
+                                val spd = 0.25f + rng.nextFloat() * 0.42f
+                                sparks.add(
+                                    SparkParticleVfx(0.5f, 0.5f, cos(ang) * spd, sin(ang) * spd - 0.1f, if (it % 2 == 0) AmberWarn else boltColor)
                                 )
-                            )
+                            }
                         }
-                        if (totalHitDamage == 0 && floatingNumbers.size < 12) {
-                            floatingNumbers.add(
-                                FloatingDamageVfx(
-                                    text = "BLOCKED",
-                                    xNorm = 0.5f + (rng.nextFloat() - 0.5f) * 0.04f,
-                                    yNorm = 0.44f,
-                                    color = PlasmaRose
-                                )
-                            )
+                        if (totalHitDamage == 0 && floatingNumbers.size < 10) {
+                            floatingNumbers.add(FloatingDamageVfx("BLOCKED", 0.5f, 0.44f, PlasmaRose))
                         }
                     }
 
-                    // Pooled neon laser trail from blaster muzzle area to center/spread point
-                    val endX = (0.5f + (rng.nextFloat() - 0.5f) * (if (shot.weapon.pelletCount > 1) 0.09f else 0.008f))
-                    val endY = (0.5f + (rng.nextFloat() - 0.5f) * (if (shot.weapon.pelletCount > 1) 0.09f else 0.008f))
-                    hitEndNorm = Offset(endX, endY)
-                    if (trails.size > 24) trails.removeAt(0)
+                    val endX = 0.5f + (rng.nextFloat() - 0.5f) * (if (shot.weapon.pelletCount > 1) 0.09f else 0.008f)
+                    val endY = 0.5f + (rng.nextFloat() - 0.5f) * (if (shot.weapon.pelletCount > 1) 0.09f else 0.008f)
+                    if (trails.size > maxParticles) trails.removeAt(0)
                     trails.add(
                         LaserTrailVfx(
-                            startNorm = Offset(0.73f, 0.72f),
-                            endNorm = hitEndNorm,
+                            startNorm = Offset(if (settings.leftHandedHud) 0.27f else 0.73f, 0.74f),
+                            endNorm = Offset(endX, endY),
                             color = boltColor,
-                            widthPx = when (shot.weapon.id) {
-                                WeaponId.PLASMA_SNIPER -> 6f
-                                WeaponId.ION_SCATTER -> 3.5f
-                                else -> 3f
-                            }
+                            widthPx = if (shot.weapon.id == WeaponId.PLASMA_SNIPER) 6f else 3f
                         )
                     )
                 }
 
                 if (totalHitDamage > 0) {
+                    shotsHit += 1
+                    if (anyHeadshot) headshotsCount += 1
+                    hitMarkerKind = when {
+                        anyElim -> HitMarkerKind.KILL_RED
+                        anyHeadshot -> HitMarkerKind.HEADSHOT_GOLD
+                        else -> HitMarkerKind.HIT_WHITE
+                    }
+                    hitMarkerAlpha = 1.0f
                     floatingNumbers.add(
                         FloatingDamageVfx(
                             text = if (anyHeadshot) "CRIT -$totalHitDamage!" else "-$totalHitDamage",
@@ -244,14 +290,13 @@ fun ArArenaScreen(
                         )
                     )
                     haptics.onHit(anyHeadshot)
-                    soundEngine.play(if (anyHeadshot) SoundEffect.HEADSHOT_PING else SoundEffect.HIT_CONFIRM)
+                    soundEngine.play(if (anyHeadshot) SoundEffect.HEADSHOT_PING else SoundEffect.HIT_CONFIRM, vol)
                     if (anyElim) {
                         haptics.onKill()
-                        soundEngine.play(SoundEffect.ELIMINATION)
+                        soundEngine.play(SoundEffect.ELIMINATION, vol)
                     }
                 }
 
-                // Sync firing pose + laser tracer over UDP to LAN peers
                 val yaw = atan2(-pose.forward.x, -pose.forward.z)
                 val pitch = atan2(pose.forward.y, 1f)
                 scope.launch {
@@ -271,43 +316,51 @@ fun ArArenaScreen(
     }
 
     val currentFire by rememberUpdatedState(fireActiveWeapon)
+    val frameDelayMs = if (settings.normalizedFps() <= 30) 33L else 16L
 
-    // 60 FPS lightweight game loop driving weapon timers, full-auto, drones, shield regen, and VFX
-    LaunchedEffect(triggerHeld, mode) {
+    LaunchedEffect(triggerHeld, mode, paused, showScoreboard, frameDelayMs) {
         var lastTickMs = System.currentTimeMillis()
         while (true) {
-            delay(16L)
+            delay(frameDelayMs)
             val nowMs = System.currentTimeMillis()
             val dt = ((nowMs - lastTickMs) / 1000f).coerceIn(0.005f, 0.08f)
             lastTickMs = nowMs
+            if (paused || showScoreboard) continue
+
             swayTime += dt
             muzzleFlash = (muzzleFlash - dt * 8.5f).coerceAtLeast(0f)
+            hitMarkerAlpha = (hitMarkerAlpha - dt * 4.2f).coerceAtLeast(0f)
+            damageArcAlpha = (damageArcAlpha - dt * 1.4f).coerceAtLeast(0f)
 
             weaponController.tick(dt, nowMs)
             val respawned = combatController.tick(dt, nowMs)
-            if (respawned) {
-                weaponController.refillAll(nowMs)
-            }
+            if (respawned) weaponController.refillAll(nowMs)
 
-            // Advance solo drone waves and handle incoming drone fire
             val droneDmg = droneManager.tick(dt, nowMs)
             if (droneDmg > 0) {
                 val outcome = combatController.applyDamage(droneDmg, nowMs)
                 if (outcome.applied) {
+                    // Point curved directional red damage arc toward nearest drone
+                    val attacker = droneState.drones.firstOrNull()
+                    if (attacker != null) {
+                        val rel = attacker.position - uiState.cameraPoseShared.position
+                        val angleDeg = atan2(rel.z, rel.x) * 180f / PI.toFloat()
+                        damageArcAngle = angleDeg
+                        damageArcAlpha = 1.0f
+                    }
                     haptics.onDamageTaken(outcome.shieldBroken)
                     if (outcome.shieldBroken) {
-                        soundEngine.play(SoundEffect.SHIELD_BREAK)
+                        soundEngine.play(SoundEffect.SHIELD_BREAK, settings.effectiveSfxVolume())
                         floatingNumbers.add(FloatingDamageVfx("SHIELD BREAK!", 0.5f, 0.30f, PlasmaRose, isCrit = true))
                     }
                 }
             }
 
-            // Low-HP alarm beep pulse
             if (combatState.isLowHealth) {
                 lowHpWarnTimer += dt
                 if (lowHpWarnTimer >= 1.4f) {
                     lowHpWarnTimer = 0f
-                    soundEngine.play(SoundEffect.LOW_HP_ALARM, volume = 0.6f)
+                    soundEngine.play(SoundEffect.LOW_HP_ALARM, settings.effectiveSfxVolume() * 0.6f)
                 }
             } else {
                 lowHpWarnTimer = 0f
@@ -317,19 +370,13 @@ fun ArArenaScreen(
                 currentFire()
             }
 
-            // Update VFX lifetimes
             for (i in trails.lastIndex downTo 0) {
                 val next = trails[i].copy(ageSec = trails[i].ageSec + dt)
                 if (next.ageSec >= next.lifetimeSec) trails.removeAt(i) else trails[i] = next
             }
             for (i in sparks.lastIndex downTo 0) {
                 val s = sparks[i]
-                val next = s.copy(
-                    xNorm = s.xNorm + s.vxNorm * dt,
-                    yNorm = s.yNorm + s.vyNorm * dt,
-                    vyNorm = s.vyNorm + 0.9f * dt,
-                    ageSec = s.ageSec + dt
-                )
+                val next = s.copy(xNorm = s.xNorm + s.vxNorm * dt, yNorm = s.yNorm + s.vyNorm * dt, vyNorm = s.vyNorm + 0.9f * dt, ageSec = s.ageSec + dt)
                 if (next.ageSec >= next.lifetimeSec) sparks.removeAt(i) else sparks[i] = next
             }
             for (i in floatingNumbers.lastIndex downTo 0) {
@@ -337,10 +384,13 @@ fun ArArenaScreen(
                 val next = f.copy(yNorm = f.yNorm - 0.14f * dt, ageSec = f.ageSec + dt)
                 if (next.ageSec >= next.lifetimeSec) floatingNumbers.removeAt(i) else floatingNumbers[i] = next
             }
+            for (i in killfeed.lastIndex downTo 0) {
+                val k = killfeed[i].copy(ageSec = killfeed[i].ageSec + dt)
+                if (k.ageSec >= k.lifetimeSec) killfeed.removeAt(i) else killfeed[i] = k
+            }
         }
     }
 
-    // Project drones + remote players into normalized screen coordinates
     val pose = uiState.cameraPoseShared
     val nowMs = System.currentTimeMillis()
     val projectedTargets = remember(droneState, remotePoses, pose, nowMs) {
@@ -349,69 +399,53 @@ fun ArArenaScreen(
             val p = projectToScreen(pose.position, pose.forward, d.position) ?: return@forEach
             list.add(
                 ProjectedTargetVfx(
-                    id = d.id,
-                    label = "W${d.wave} DRONE",
-                    xNorm = p.first,
-                    yNorm = p.second,
+                    id = d.id, label = "W${d.wave} DRONE", xNorm = p.first, yNorm = p.second,
                     radiusPx = (140f / p.third).coerceIn(20f, 70f),
                     healthFraction = d.health.toFloat() / d.maxHealth.toFloat(),
                     color = if (d.wave % 2 == 1) NeonCyan else AmberWarn,
-                    isDrone = true,
-                    isHitFlashing = nowMs - d.lastHitEpochMs < 90L,
-                    distanceMeters = p.third
+                    isDrone = true, isHitFlashing = nowMs - d.lastHitEpochMs < 90L, distanceMeters = p.third
                 )
             )
         }
         remotePoses.values.forEach { r ->
             val p = projectToScreen(pose.position, pose.forward, r.position) ?: return@forEach
             val roster = matchSnap.players.find { it.playerId == r.playerId }
-            val teamColor = when (roster?.team) {
-                Team.RED -> PlasmaRose
-                Team.BLUE -> NeonCyan
-                else -> SignalGreen
-            }
+            val teamColor = when (roster?.team) { Team.RED -> PlasmaRose; Team.BLUE -> NeonCyan; else -> SignalGreen }
             list.add(
                 ProjectedTargetVfx(
-                    id = r.playerId,
-                    label = roster?.displayName ?: r.playerId.take(6),
-                    xNorm = p.first,
-                    yNorm = p.second,
-                    radiusPx = (170f / p.third).coerceIn(24f, 84f),
-                    healthFraction = (roster?.health ?: 100) / 100f,
-                    color = teamColor,
-                    isDrone = false,
-                    isFiringPulse = r.isFiring,
-                    distanceMeters = p.third
+                    id = r.playerId, label = roster?.displayName ?: r.playerId.take(6),
+                    xNorm = p.first, yNorm = p.second, radiusPx = (170f / p.third).coerceIn(24f, 84f),
+                    healthFraction = (roster?.health ?: 100) / 100f, color = teamColor,
+                    isDrone = false, isFiringPulse = r.isFiring, distanceMeters = p.third
                 )
             )
         }
         list
     }
 
-    val zoomScale = if (weaponState.isAdsActive) weaponState.spec.adsZoomFactor else 1.0f
+    val radarBlips = remember(droneState, remotePoses, pose) {
+        val list = mutableListOf<RadarBlip>()
+        droneState.drones.forEach { d ->
+            list.add(RadarBlip(d.position - pose.position, AmberWarn, isFiring = false))
+        }
+        remotePoses.values.forEach { r ->
+            list.add(RadarBlip(r.position - pose.position, PlasmaRose, isFiring = r.isFiring))
+        }
+        list
+    }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(VoidBlack)
-    ) {
-        // World Viewport (applies digital 2.5x ADS zoom when aiming K-7 Rail Sniper)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer(scaleX = zoomScale, scaleY = zoomScale)
-        ) {
+    val zoomScale = if (weaponState.isAdsActive) weaponState.spec.adsZoomFactor else 1.0f
+    val localPing = matchSnap.players.find { it.playerId == lanEngine.localPlayerId }?.pingMs ?: 0L
+
+    Box(modifier = Modifier.fillMaxSize().background(VoidBlack)) {
+        // World Viewport (75%+ camera view unobstructed)
+        Box(modifier = Modifier.fillMaxSize().graphicsLayer(scaleX = zoomScale, scaleY = zoomScale)) {
             if (mode == ArMode.LIVE_AR) {
-                LiveArViewport(controller = arController)
+                LiveArViewport(arController)
             } else {
-                SimulationViewport(uiState = simState)
+                SimulationViewport(simState)
             }
-            CombatVfxCanvas(
-                targets = projectedTargets,
-                trails = trails,
-                sparks = sparks,
-                floatingNumbers = floatingNumbers
-            )
+            CombatVfxCanvas(projectedTargets, trails, sparks, floatingNumbers)
         }
 
         if (weaponState.isAdsActive && weaponState.spec.id == WeaponId.PLASMA_SNIPER) {
@@ -419,175 +453,157 @@ fun ArArenaScreen(
         }
 
         // Bottom-right procedural sci-fi blaster rig
-        SciFiBlasterRig(
-            weaponState = weaponState,
-            swayTimeSec = swayTime,
-            muzzleFlash = muzzleFlash
+        SciFiBlasterRig(weaponState, swayTime, muzzleFlash)
+
+        // Directional curved red damage arc + pulsing low-HP edge vignette
+        DamageFeedbackOverlay(
+            damageArcAngleDeg = damageArcAngle,
+            damageArcAlpha = damageArcAlpha,
+            lowHpIntensity = if (combatState.isLowHealth) (0.55f + sin(swayTime * 6f) * 0.35f) else 0f
         )
 
-        // Respawn / spawn-shield tint
-        if (!combatState.isAlive) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(PlasmaRose.copy(alpha = 0.25f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "RESPAWNING IN %.1fs".format(combatState.respawnRemainingMs / 1000f),
-                    color = TextPrimary,
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontFamily = FontFamily.Monospace
-                )
-            }
+        // Calibration targeting overlay when unscanned or re-syncing
+        if (!calibrationOverlayHidden && !paused && !showScoreboard) {
+            CalibrationOverlay(
+                calibrationState = uiState.calibration.state,
+                markerDistanceMeters = uiState.calibration.transform?.originWorld?.distanceTo(uiState.cameraPoseWorld.position),
+                syncCount = uiState.calibration.syncCount,
+                lastDriftCm = uiState.calibration.lastSyncDriftMeters?.let { (it * 100f).toInt() },
+                onDismiss = { calibrationOverlayHidden = true }
+            )
         }
 
-        // Center crosshair reticle
+        // Dynamic center crosshair + hitmarkers
         val reticleColor = when {
             uiState.lastOcclusion?.isBlocked == true -> PlasmaRose
             combatState.isSpawnShieldActive -> NeonCyan
-            uiState.calibration.state == CalibrationState.CALIBRATED -> Color(weaponState.spec.boltColorHex)
-            else -> TextPrimary
+            else -> Color(weaponState.spec.boltColorHex)
         }
-        CenterReticle(
+        DynamicCrosshair(
             color = reticleColor,
+            spreadFactor = weaponState.recoilOffset + (weaponState.spec.spreadDegrees / 10f),
+            isAds = weaponState.isAdsActive,
+            hitMarker = hitMarkerKind,
+            hitMarkerAlpha = hitMarkerAlpha,
             depthMeters = uiState.centerDepthMeters,
             modifier = Modifier.align(Alignment.Center)
         )
 
-        // HUD Overlay
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .safeDrawingPadding()
-                .padding(12.dp)
-        ) {
-            // Top-left telemetry + Vitality (HP 100 + Shield 50)
-            Column(
-                modifier = Modifier.align(Alignment.TopStart),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                TelemetryPanel(uiState = uiState)
-                VitalityBarPanel(
-                    health = combatState.health,
-                    maxHealth = combatState.maxHealth,
-                    shield = combatState.shield,
-                    maxShield = combatState.maxShield,
-                    spawnShieldActive = combatState.isSpawnShieldActive,
-                    wave = droneState.waveNumber,
-                    destroyed = droneState.totalDestroyed
-                )
-            }
-
-            // Top-right quick controls (RE-SYNC, Mute, Menu)
-            Row(
-                modifier = Modifier.align(Alignment.TopEnd),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                HudButton(
-                    label = if (muted) "SFX OFF" else "SFX ON",
-                    accent = if (muted) TextMuted else SignalGreen,
-                    onClick = {
-                        muted = !muted
-                        soundEngine.setMuted(muted)
-                    }
-                )
-                HudButton(
-                    label = if (uiState.calibration.state == CalibrationState.RE_SYNCING) "CANCEL SYNC" else "RE-SYNC",
-                    accent = AmberWarn,
-                    onClick = {
-                        if (mode == ArMode.LIVE_AR) {
-                            if (uiState.calibration.state == CalibrationState.RE_SYNCING) arController.cancelReSync()
-                            else arController.reSyncOrigin()
-                        } else {
-                            simController.reSyncOrigin()
-                        }
-                    }
-                )
-                HudButton(label = "MENU", accent = TextMuted, onClick = onExit)
-            }
-
-            // Bottom-left simulation controls (No-AR mode)
-            if (mode == ArMode.SIMULATION_NO_AR) {
-                SimulationControlBar(
-                    uiState = simState,
-                    onScanMarker = { simController.simulateMarkerScan() },
-                    onSelectWall = { simController.setSimulatedWallDistance(it) },
-                    onTurnLeft = { simController.rotateViewBy(-15f) },
-                    onTurnRight = { simController.rotateViewBy(15f) },
-                    modifier = Modifier.align(Alignment.BottomStart)
-                )
-            }
-
-            // Bottom-center 4-weapon quick-swap selector + ammo/overheat gauge
-            Column(
-                modifier = Modifier.align(Alignment.BottomCenter),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                val ammoText = when {
-                    weaponState.isReloading -> "RELOADING ${(weaponState.reloadProgress * 100).toInt()}%"
-                    weaponState.isVenting -> "VENTING..."
-                    weaponState.isOverheated -> "OVERHEATED!"
-                    weaponState.spec.usesOverheat -> "HEAT ${(weaponState.heat * 100).toInt()}% • ∞"
-                    else -> "${weaponState.ammoInMag} / ${weaponState.spec.magazineSize}"
-                }
+        // Respawn countdown banner
+        if (!combatState.isAlive && !showScoreboard) {
+            Box(modifier = Modifier.fillMaxSize().background(PlasmaRose.copy(alpha = 0.24f)), contentAlignment = Alignment.Center) {
                 Text(
-                    text = "${weaponState.spec.displayName.uppercase()} • $ammoText",
-                    color = if (weaponState.isOverheated) PlasmaRose else Color(weaponState.spec.boltColorHex),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace
+                    text = "RESPAWNING %.1fs".format(combatState.respawnRemainingMs / 1000f),
+                    color = TextPrimary, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    WeaponRegistry.all.forEach { spec ->
-                        val active = spec.id == weaponState.spec.id
-                        HudButton(
-                            label = spec.shortName,
-                            accent = Color(spec.boltColorHex),
-                            filled = active,
-                            onClick = { weaponController.selectWeapon(spec.id) }
-                        )
-                    }
+            }
+        }
+
+        // Minimal edge-anchored Tactical AR HUD
+        Box(modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(10.dp)) {
+            // Top bar: Match timer, scores/wave, LAN ping, Pause, one-tap Re-Sync
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .alpha(hudOpacity)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(SlateSurface.copy(alpha = 0.72f))
+                    .border(1.dp, NeonCyan.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (matchSnap.config.mode == GameMode.TEAM_DEATHMATCH) {
+                    Text("RED ${matchSnap.redScore}", color = PlasmaRose, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace)
+                    Text(formatMatchTimer(matchSnap.remainingSeconds), color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace)
+                    Text("BLU ${matchSnap.blueScore}", color = NeonCyan, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace)
+                } else {
+                    Text("WAVE ${droneState.waveNumber}", color = AmberWarn, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace)
+                    Text(formatMatchTimer(matchSnap.remainingSeconds), color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace)
+                    Text("${droneState.totalDestroyed} KO", color = SignalGreen, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace)
                 }
+                Text("${localPing}ms", color = if (localPing < 60) SignalGreen else AmberWarn, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                HudPill("RE-SYNC", AmberWarn) {
+                    calibrationOverlayHidden = false
+                    if (mode == ArMode.LIVE_AR) arController.reSyncOrigin() else simController.reSyncOrigin()
+                }
+                HudPill("PAUSE", TextMuted) { paused = true }
             }
 
-            // Bottom-right FPS Fire / Reload-Vent / ADS cluster
-            Column(
-                modifier = Modifier.align(Alignment.BottomEnd),
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+            // Top-right auto-fading 4-line Killfeed
+            KillfeedPanel(entries = killfeed, opacity = hudOpacity, modifier = Modifier.align(Alignment.TopEnd).padding(top = 42.dp))
+
+            // Bottom corner clusters (respect Left/Right-Handed HUD swap!)
+            val vitalityAlignment = if (settings.leftHandedHud) Alignment.BottomEnd else Alignment.BottomStart
+            val controlsAlignment = if (settings.leftHandedHud) Alignment.BottomStart else Alignment.BottomEnd
+
+            Row(
+                modifier = Modifier.align(vitalityAlignment),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (weaponState.spec.id == WeaponId.PLASMA_SNIPER) {
-                        HudButton(
-                            label = if (weaponState.isAdsActive) "ADS 2.5x" else "ADS",
-                            accent = NeonCyan,
-                            filled = weaponState.isAdsActive,
-                            onClick = { weaponController.toggleAds() }
-                        )
-                    }
-                    HudButton(
-                        label = if (weaponState.spec.usesOverheat) "VENT" else "RELOAD",
-                        accent = AmberWarn,
-                        onClick = {
-                            if (weaponController.triggerReloadOrVent()) {
-                                soundEngine.play(SoundEffect.RELOAD)
+                ArMotionRadar(playerForward = pose.forward, blips = radarBlips, opacity = hudOpacity)
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    if (mode == ArMode.SIMULATION_NO_AR) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            HudPill("SCAN", SignalGreen) { simController.simulateMarkerScan() }
+                            HudPill("◀", NeonCyan) { simController.rotateViewBy(-15f) }
+                            HudPill("▶", NeonCyan) { simController.rotateViewBy(15f) }
+                            val w = simState.simulatedWallDistanceMeters
+                            HudPill(if (w == 2.0f) "W:2m" else "WALL", if (w == 2.0f) PlasmaRose else TextMuted) {
+                                simController.setSimulatedWallDistance(if (w == 2.0f) null else 2.0f)
                             }
                         }
+                    }
+                    SegmentedVitalityBars(
+                        health = combatState.health,
+                        maxHealth = CombatDefaults.MAX_HEALTH,
+                        shield = combatState.shield,
+                        maxShield = CombatDefaults.MAX_SHIELD,
+                        spawnShieldActive = combatState.isSpawnShieldActive,
+                        opacity = hudOpacity
                     )
                 }
+            }
 
-                // Hold-to-fire button supports both full-auto VX-9 and crisp semi-auto taps
+            // Action Controls Cluster: Weapon readout, ammo/heat gauge, FIRE / ADS / RELOAD / SWAP
+            Column(
+                modifier = Modifier.align(controlsAlignment).alpha(hudOpacity),
+                horizontalAlignment = if (settings.leftHandedHud) Alignment.Start else Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val ammoLabel = when {
+                    weaponState.isReloading -> "RELOAD ${(weaponState.reloadProgress * 100).toInt()}%"
+                    weaponState.isVenting -> "VENTING..."
+                    weaponState.isOverheated -> "OVERHEAT!"
+                    weaponState.spec.usesOverheat -> "HEAT ${(weaponState.heat * 100).toInt()}% ∞"
+                    else -> "${weaponState.ammoInMag}/${weaponState.spec.magazineSize}"
+                }
+                Text(
+                    text = "${weaponState.spec.shortName} • $ammoLabel",
+                    color = if (weaponState.isOverheated) PlasmaRose else Color(weaponState.spec.boltColorHex),
+                    fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    HudPill("SWAP", NeonCyan, onClick = cycleWeapon)
+                    HudPill(if (weaponState.spec.usesOverheat) "VENT" else "RELOAD", AmberWarn) {
+                        if (weaponController.triggerReloadOrVent()) {
+                            soundEngine.play(SoundEffect.RELOAD, settings.effectiveSfxVolume())
+                        }
+                    }
+                    if (weaponState.spec.id == WeaponId.PLASMA_SNIPER) {
+                        HudPill(if (weaponState.isAdsActive) "2.5×" else "ADS", Color(weaponState.spec.boltColorHex)) {
+                            weaponController.toggleAds()
+                        }
+                    }
+                }
                 Box(
                     modifier = Modifier
-                        .size(width = 116.dp, height = 56.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(PlasmaRose.copy(alpha = if (triggerHeld) 0.55f else 0.28f))
-                        .border(2.dp, PlasmaRose, RoundedCornerShape(12.dp))
-                        .pointerInput(weaponState.spec.id) {
+                        .size(width = 118.dp, height = 56.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(PlasmaRose.copy(alpha = if (triggerHeld) 0.60f else 0.28f))
+                        .border(2.dp, PlasmaRose, RoundedCornerShape(14.dp))
+                        .pointerInput(weaponState.spec.id, settings.leftHandedHud) {
                             detectTapGestures(
                                 onPress = {
                                     triggerHeld = true
@@ -599,16 +615,82 @@ fun ArArenaScreen(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = "FIRE",
-                        color = TextPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 1.5.sp,
-                        fontFamily = FontFamily.Monospace
-                    )
+                    Text("FIRE", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.6.sp, fontFamily = FontFamily.Monospace)
                 }
             }
+        }
+
+        // Pause Overlay
+        if (paused) {
+            PauseOverlay(
+                onResume = { paused = false },
+                onReSync = {
+                    paused = false
+                    calibrationOverlayHidden = false
+                    if (mode == ArMode.LIVE_AR) arController.reSyncOrigin() else simController.reSyncOrigin()
+                },
+                onOpenSettings = {
+                    paused = false
+                    onOpenSettings()
+                },
+                onEndAndScoreboard = {
+                    paused = false
+                    showScoreboard = true
+                },
+                onQuitToMenu = {
+                    paused = false
+                    onExitToMenu()
+                }
+            )
+        }
+
+        // End-of-Match Scoreboard
+        if (showScoreboard) {
+            val boardStats = if (matchSnap.players.size > 1) {
+                matchSnap.players.map { p ->
+                    val isLocal = p.playerId == lanEngine.localPlayerId
+                    PlayerMatchStats(
+                        playerId = p.playerId,
+                        callsign = p.displayName,
+                        team = p.team,
+                        kills = if (isLocal) maxOf(p.kills, combatState.eliminations) else p.kills,
+                        deaths = if (isLocal) maxOf(p.deaths, combatState.deaths) else p.deaths,
+                        headshots = if (isLocal) headshotsCount else 0,
+                        shotsFired = if (isLocal) shotsFired else 0,
+                        shotsHit = if (isLocal) shotsHit else 0
+                    )
+                }
+            } else {
+                listOf(
+                    PlayerMatchStats(
+                        playerId = lanEngine.localPlayerId,
+                        callsign = settings.playerCallsign,
+                        team = Team.RED,
+                        kills = combatState.eliminations,
+                        deaths = combatState.deaths,
+                        headshots = headshotsCount,
+                        shotsFired = shotsFired,
+                        shotsHit = shotsHit
+                    )
+                )
+            }
+            MatchEndScoreboard(
+                winnerLabel = matchSnap.winnerLabel ?: "Wave ${droneState.waveNumber} Complete",
+                stats = boardStats,
+                onPlayAgain = {
+                    showScoreboard = false
+                    shotsFired = 0; shotsHit = 0; headshotsCount = 0
+                    killfeed.clear()
+                    combatController.spawn()
+                    weaponController.refillAll()
+                    droneManager.startWaves()
+                    lanEngine.requestRematch()
+                },
+                onReturnToLobby = {
+                    showScoreboard = false
+                    onReturnToLobby()
+                }
+            )
         }
     }
 }
@@ -618,7 +700,6 @@ private fun projectToScreen(camPos: Vec3, camFwd: Vec3, targetPos: Vec3): Triple
     val worldUp = Vec3(0f, 1f, 0f)
     val right = Vec3(fwd.y * worldUp.z - fwd.z * worldUp.y, fwd.z * worldUp.x - fwd.x * worldUp.z, fwd.x * worldUp.y - fwd.y * worldUp.x).normalized()
     val up = Vec3(right.y * fwd.z - right.z * fwd.y, right.z * fwd.x - right.x * fwd.z, right.x * fwd.y - right.y * fwd.x).normalized()
-
     val delta = targetPos - camPos
     val z = delta.dot(fwd)
     if (z <= 0.35f) return null
@@ -628,62 +709,6 @@ private fun projectToScreen(camPos: Vec3, camFwd: Vec3, targetPos: Vec3): Triple
     val normY = 0.5f - (y / (z * 0.58f))
     if (normX !in -0.15f..1.15f || normY !in -0.15f..1.15f) return null
     return Triple(normX, normY, z)
-}
-
-@Composable
-private fun VitalityBarPanel(
-    health: Int,
-    maxHealth: Int,
-    shield: Float,
-    maxShield: Int,
-    spawnShieldActive: Boolean,
-    wave: Int,
-    destroyed: Int
-) {
-    Column(
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(SlateSurface.copy(alpha = 0.84f))
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-        Text(
-            text = "HP $health/$maxHealth  •  SHD ${shield.toInt()}/$maxShield  •  WAVE $wave ($destroyed)" +
-                if (spawnShieldActive) " [SHIELD]" else "",
-            color = if (health <= CombatDefaults.LOW_HP_THRESHOLD) PlasmaRose else TextPrimary,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Box(
-                modifier = Modifier
-                    .width(96.dp)
-                    .height(5.dp)
-                    .background(Color(0xFF1F2937))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(fraction = (health.toFloat() / maxHealth).coerceIn(0f, 1f))
-                        .height(5.dp)
-                        .background(if (health <= CombatDefaults.LOW_HP_THRESHOLD) PlasmaRose else SignalGreen)
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .width(56.dp)
-                    .height(5.dp)
-                    .background(Color(0xFF1F2937))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(fraction = (shield / maxShield).coerceIn(0f, 1f))
-                        .height(5.dp)
-                        .background(NeonCyan)
-                )
-            }
-        }
-    }
 }
 
 @Composable
@@ -706,162 +731,30 @@ private fun SimulationViewport(uiState: ArSessionUiState) {
         val step = 64f
         val gridColor = NeonCyan.copy(alpha = 0.08f)
         var x = 0f
-        while (x < size.width) {
-            drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
-            x += step
-        }
+        while (x < size.width) { drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f); x += step }
         var y = 0f
-        while (y < size.height) {
-            drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
-            y += step
-        }
-
-        val cx = size.width / 2f
-        val cy = size.height / 2f
+        while (y < size.height) { drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f); y += step }
         val wallDist = uiState.simulatedWallDistanceMeters
         if (wallDist != null && wallDist < uiState.simulatedTargetDistanceMeters) {
-            val wallW = size.width * 0.28f
-            val wallH = size.height * 0.42f
-            drawRect(
-                color = PlasmaRose.copy(alpha = 0.18f),
-                topLeft = Offset(cx - wallW / 2f, cy - wallH / 2f),
-                size = androidx.compose.ui.geometry.Size(wallW, wallH)
-            )
-            drawRect(
-                color = PlasmaRose,
-                topLeft = Offset(cx - wallW / 2f, cy - wallH / 2f),
-                size = androidx.compose.ui.geometry.Size(wallW, wallH),
-                style = Stroke(width = 3f)
-            )
+            val cx = size.width / 2f; val cy = size.height / 2f
+            val wallW = size.width * 0.28f; val wallH = size.height * 0.42f
+            drawRect(PlasmaRose.copy(alpha = 0.18f), Offset(cx - wallW / 2f, cy - wallH / 2f), androidx.compose.ui.geometry.Size(wallW, wallH))
+            drawRect(PlasmaRose, Offset(cx - wallW / 2f, cy - wallH / 2f), androidx.compose.ui.geometry.Size(wallW, wallH), style = Stroke(3f))
         }
     }
 }
 
 @Composable
-private fun CenterReticle(
-    color: Color,
-    depthMeters: Float?,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Canvas(modifier = Modifier.size(40.dp)) {
-            val c = Offset(size.width / 2f, size.height / 2f)
-            drawCircle(color, radius = 12f, center = c, style = Stroke(width = 2.2f))
-            drawLine(color, Offset(c.x - 20f, c.y), Offset(c.x - 8f, c.y), strokeWidth = 2.2f)
-            drawLine(color, Offset(c.x + 8f, c.y), Offset(c.x + 20f, c.y), strokeWidth = 2.2f)
-            drawLine(color, Offset(c.x, c.y - 20f), Offset(c.x, c.y - 8f), strokeWidth = 2.2f)
-            drawLine(color, Offset(c.x, c.y + 8f), Offset(c.x, c.y + 20f), strokeWidth = 2.2f)
-            drawCircle(color, radius = 2.5f, center = c)
-        }
-        val depthLabel = if (depthMeters != null) "%.2fm".format(depthMeters) else "--"
-        Text(
-            text = depthLabel,
-            color = color,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace
-        )
-    }
-}
-
-@Composable
-private fun TelemetryPanel(
-    uiState: ArSessionUiState,
-    modifier: Modifier = Modifier
-) {
-    val calColor = when (uiState.calibration.state) {
-        CalibrationState.CALIBRATED -> SignalGreen
-        CalibrationState.RE_SYNCING -> AmberWarn
-        CalibrationState.UNSCANNED -> PlasmaRose
-    }
-    val pos = uiState.cameraPoseShared.position
-
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(SlateSurface.copy(alpha = 0.84f))
-            .border(1.dp, calColor.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(1.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(calColor)
-            )
-            Text(
-                text = "${uiState.mode.name} • ${uiState.calibration.state.name} • SYNC #${uiState.calibration.syncCount}",
-                color = calColor,
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace
-            )
-        }
-        Text(
-            text = "POS (%.2f, %.2f, %.2f) • DEPTH: %s".format(pos.x, pos.y, pos.z, uiState.depthModeLabel),
-            color = TextMuted,
-            fontSize = 9.sp,
-            fontFamily = FontFamily.Monospace
-        )
-    }
-}
-
-@Composable
-private fun SimulationControlBar(
-    uiState: ArSessionUiState,
-    onScanMarker: () -> Unit,
-    onSelectWall: (Float?) -> Unit,
-    onTurnLeft: () -> Unit,
-    onTurnRight: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            HudButton(label = "SCAN", accent = SignalGreen, onClick = onScanMarker)
-            HudButton(label = "◀", accent = NeonCyan, onClick = onTurnLeft)
-            HudButton(label = "▶", accent = NeonCyan, onClick = onTurnRight)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            val activeWall = uiState.simulatedWallDistanceMeters
-            HudButton("CLEAR", if (activeWall == null) NeonCyan else TextMuted, activeWall == null) { onSelectWall(null) }
-            HudButton("WALL 2m", if (activeWall == 2.0f) PlasmaRose else TextMuted, activeWall == 2.0f) { onSelectWall(2.0f) }
-            HudButton("WALL 4.5m", if (activeWall == 4.5f) SignalGreen else TextMuted, activeWall == 4.5f) { onSelectWall(4.5f) }
-        }
-    }
-}
-
-@Composable
-private fun HudButton(
-    label: String,
-    accent: Color,
-    filled: Boolean = false,
-    onClick: () -> Unit
-) {
-    val bg = if (filled) accent.copy(alpha = 0.28f) else SlateSurface.copy(alpha = 0.85f)
+private fun HudPill(label: String, accent: Color, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(7.dp))
-            .background(bg)
-            .border(1.dp, accent.copy(alpha = 0.72f), RoundedCornerShape(7.dp))
+            .clip(RoundedCornerShape(6.dp))
+            .background(VoidBlack.copy(alpha = 0.55f))
+            .border(1.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 6.dp),
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = label,
-            color = if (filled) TextPrimary else accent,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace
-        )
+        Text(label, color = accent, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
     }
 }
