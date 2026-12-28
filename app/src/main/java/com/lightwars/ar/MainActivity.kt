@@ -21,17 +21,26 @@ import com.lightwars.ar.ar.ARSessionController
 import com.lightwars.ar.ar.ArAvailabilityChecker
 import com.lightwars.ar.ar.ArMode
 import com.lightwars.ar.ar.NoArSimulationController
+import com.lightwars.ar.network.HybridLanEngine
+import com.lightwars.ar.network.LanDiscoveryManager
+import com.lightwars.ar.network.PlayerPosePacket
 import com.lightwars.ar.settings.GameSettings
 import com.lightwars.ar.ui.ArArenaScreen
+import com.lightwars.ar.ui.LanLobbyScreen
 import com.lightwars.ar.ui.StarterHomeScreen
 import com.lightwars.ar.ui.theme.LightWarsTheme
+import kotlin.math.atan2
+
+private enum class AppDestination { MENU, LOBBY, LIVE_AR, SIM_AR }
 
 /**
  * Landscape-locked host Activity for LightWars AR Offline.
- * Handles runtime CAMERA permission, optional ARCore install check, and No-AR simulation fallback.
+ * Hosts AR session, offline LAN discovery/multiplayer engine, and No-AR simulation fallback.
  */
 class MainActivity : ComponentActivity() {
     private var installRequested = false
+    private lateinit var lanEngine: HybridLanEngine
+    private lateinit var discoveryManager: LanDiscoveryManager
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -42,10 +51,28 @@ class MainActivity : ComponentActivity() {
         val settings = GameSettings()
         val arController = ARSessionController(applicationContext)
         val simController = NoArSimulationController()
+        discoveryManager = LanDiscoveryManager(applicationContext)
+        lanEngine = HybridLanEngine(localPlayerNameInitial = settings.playerCallsign)
+
+        // Feed shared marker-space camera pose into the 30 Hz UDP multiplayer loop
+        lanEngine.setPoseProvider {
+            val arPose = arController.uiState.value.cameraPoseShared
+            val simPose = simController.uiState.value.cameraPoseShared
+            val pose = if (arController.uiState.value.isSessionActive) arPose else simPose
+            val yaw = atan2(-pose.forward.x, -pose.forward.z)
+            val pitch = atan2(pose.forward.y, 1f)
+            PlayerPosePacket(
+                playerId = lanEngine.localPlayerId,
+                position = pose.position,
+                yawRadians = yaw,
+                pitchRadians = pitch,
+                isFiring = false
+            )
+        }
 
         setContent {
             LightWarsTheme {
-                var currentMode by remember { mutableStateOf(ArMode.MENU) }
+                var destination by remember { mutableStateOf(AppDestination.MENU) }
                 var cameraNotice by remember { mutableStateOf<String?>(null) }
 
                 val permissionLauncher = rememberLauncherForActivityResult(
@@ -55,56 +82,85 @@ class MainActivity : ComponentActivity() {
                     if (granted) {
                         cameraNotice = null
                         if (ensureArCoreReady()) {
-                            currentMode = ArMode.LIVE_AR
+                            destination = AppDestination.LIVE_AR
                         } else {
                             cameraNotice = "ARCore not installed yet — switched to No-AR Simulation."
-                            currentMode = ArMode.SIMULATION_NO_AR
+                            destination = AppDestination.SIM_AR
                         }
                     } else {
                         cameraNotice = "Camera permission denied — use No-AR Simulation Mode or grant access."
                     }
                 }
 
-                when (currentMode) {
-                    ArMode.MENU -> StarterHomeScreen(
+                val launchLiveAr: () -> Unit = {
+                    val granted = ContextCompat.checkSelfPermission(
+                        this@MainActivity,
+                        Manifest.permission.CAMERA
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (granted) {
+                        arController.onCameraPermissionChanged(true)
+                        if (ensureArCoreReady()) {
+                            cameraNotice = null
+                            destination = AppDestination.LIVE_AR
+                        } else {
+                            cameraNotice = "ARCore unavailable — running No-AR Simulation Mode."
+                            destination = AppDestination.SIM_AR
+                        }
+                    } else {
+                        permissionLauncher.launch(Manifest.permission.CAMERA)
+                    }
+                }
+
+                when (destination) {
+                    AppDestination.MENU -> StarterHomeScreen(
                         arStatus = arStatus,
                         settings = settings,
                         versionName = BuildConfig.VERSION_NAME,
                         cameraNotice = cameraNotice,
-                        onEnterLiveAr = {
-                            val granted = ContextCompat.checkSelfPermission(
-                                this@MainActivity,
-                                Manifest.permission.CAMERA
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (granted) {
-                                arController.onCameraPermissionChanged(true)
-                                if (ensureArCoreReady()) {
-                                    cameraNotice = null
-                                    currentMode = ArMode.LIVE_AR
-                                } else {
-                                    cameraNotice = "ARCore unavailable — running No-AR Simulation Mode."
-                                    currentMode = ArMode.SIMULATION_NO_AR
-                                }
-                            } else {
-                                permissionLauncher.launch(Manifest.permission.CAMERA)
-                            }
-                        },
+                        onEnterLiveAr = launchLiveAr,
                         onEnterSimulation = {
                             cameraNotice = null
-                            currentMode = ArMode.SIMULATION_NO_AR
+                            destination = AppDestination.SIM_AR
+                        },
+                        onOpenLobby = {
+                            cameraNotice = null
+                            destination = AppDestination.LOBBY
                         }
                     )
 
-                    ArMode.LIVE_AR,
-                    ArMode.SIMULATION_NO_AR -> ArArenaScreen(
-                        mode = currentMode,
+                    AppDestination.LOBBY -> LanLobbyScreen(
+                        lanEngine = lanEngine,
+                        discoveryManager = discoveryManager,
+                        defaultPlayerName = settings.playerCallsign,
+                        onBack = { destination = AppDestination.MENU },
+                        onEnterArena = { useSim ->
+                            if (useSim) destination = AppDestination.SIM_AR else launchLiveAr()
+                        }
+                    )
+
+                    AppDestination.LIVE_AR -> ArArenaScreen(
+                        mode = ArMode.LIVE_AR,
                         arController = arController,
                         simController = simController,
-                        onExit = { currentMode = ArMode.MENU }
+                        onExit = { destination = AppDestination.MENU }
+                    )
+
+                    AppDestination.SIM_AR -> ArArenaScreen(
+                        mode = ArMode.SIMULATION_NO_AR,
+                        arController = arController,
+                        simController = simController,
+                        onExit = { destination = AppDestination.MENU }
                     )
                 }
             }
         }
+    }
+
+    override fun onDestroy() {
+        discoveryManager.stopAll()
+        lanEngine.stop()
+        lanEngine.matchManager.release()
+        super.onDestroy()
     }
 
     private fun ensureArCoreReady(): Boolean {

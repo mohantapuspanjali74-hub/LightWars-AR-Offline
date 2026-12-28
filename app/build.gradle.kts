@@ -16,8 +16,8 @@ android {
         applicationId = "com.lightwars.ar"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0-ar-core"
+        versionCode = 3
+        versionName = "0.3.0-lan-mp"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

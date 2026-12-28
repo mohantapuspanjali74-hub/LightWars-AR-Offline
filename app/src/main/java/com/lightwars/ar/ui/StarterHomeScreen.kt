@@ -56,15 +56,16 @@ fun StarterHomeScreen(
     versionName: String,
     cameraNotice: String? = null,
     onEnterLiveAr: () -> Unit,
-    onEnterSimulation: () -> Unit
+    onEnterSimulation: () -> Unit,
+    onOpenLobby: () -> Unit
 ) {
     val modules = listOf(
         ModuleStatus("ar/", "ARSession, marker origin, re-sync, 16-bit depth", true),
-        ModuleStatus("network/", "Offline NsdManager + UDP :${settings.lanDiscoveryPort}", true),
+        ModuleStatus("network/", "UDP discovery, TCP events, 30Hz poses, MatchMgr", true),
         ModuleStatus("weapons/", "Pulse, Rifle, Scatter, Sniper specs", true),
         ModuleStatus("combat/", "HitEvent & PlayerCombatState models", true),
         ModuleStatus("ai/", "Offline drone bot state contracts", true),
-        ModuleStatus("ui/", "Landscape HUD + No-AR simulation viewport", true),
+        ModuleStatus("ui/", "Landscape HUD, LAN Lobby & No-AR sim viewport", true),
         ModuleStatus("audio/", "SoundPool / haptic feedback contracts", true),
         ModuleStatus("settings/", "Local preferences (${settings.playerCallsign})", true)
     )
@@ -123,7 +124,7 @@ fun StarterHomeScreen(
                 letterSpacing = 2.sp
             )
             Text(
-                text = "v$versionName • Shared marker origin + 16-bit cover occlusion",
+                text = "v$versionName • Shared marker origin + Offline LAN engine",
                 color = TextMuted,
                 fontSize = 12.sp
             )
@@ -144,6 +145,14 @@ fun StarterHomeScreen(
                 )
             }
 
+            ActionButton(
+                label = "MULTIPLAYER / LAN LOBBY",
+                accent = AmberWarn,
+                filled = true,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onOpenLobby
+            )
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -151,7 +160,7 @@ fun StarterHomeScreen(
                 ActionButton(
                     label = if (liveArAvailable) "ENTER LIVE AR" else "TRY LIVE AR",
                     accent = NeonCyan,
-                    filled = true,
+                    filled = false,
                     modifier = Modifier.weight(1f),
                     onClick = onEnterLiveAr
                 )
