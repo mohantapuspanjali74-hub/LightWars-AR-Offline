@@ -341,6 +341,11 @@ class HybridLanEngine(
         _role.value = NetworkRole.IDLE
     }
 
+    fun release() {
+        stop()
+        matchManager.release()
+    }
+
     private fun handleAcceptedClient(socket: Socket) {
         val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8))
         val reader = BufferedReader(InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))
@@ -388,7 +393,6 @@ class HybridLanEngine(
             is LanEvent.RematchRequest -> matchManager.requestRematch()
             is LanEvent.Ping -> {
                 sendTcpToClient(client, LanEvent.Pong(localPlayerId, event.nonceMs))
-                matchManager.updatePlayerPing(event.senderId, matchManager.snapshot.value.players.find { it.playerId == event.senderId }?.pingMs ?: 0L)
             }
             is LanEvent.Pong -> {
                 val rtt = (System.currentTimeMillis() - event.nonceMs).coerceAtLeast(0L)
@@ -401,6 +405,11 @@ class HybridLanEngine(
     private suspend fun handleEventOnClient(event: LanEvent) {
         when (event) {
             is LanEvent.LobbySync -> matchManager.applyRemoteSnapshot(event.snapshot, hostHostAddress)
+            is LanEvent.DamageApplied,
+            is LanEvent.KillEvent,
+            is LanEvent.RespawnEvent,
+            is LanEvent.MatchEnded,
+            is LanEvent.StartMatch -> matchManager.emitRemoteEvent(event)
             is LanEvent.Ping -> sendTcpToHost(LanEvent.Pong(localPlayerId, event.nonceMs))
             is LanEvent.Pong -> {
                 val rtt = (System.currentTimeMillis() - event.nonceMs).coerceAtLeast(0L)

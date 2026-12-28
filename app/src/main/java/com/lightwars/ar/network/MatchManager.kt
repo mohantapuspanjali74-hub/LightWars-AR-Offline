@@ -330,6 +330,10 @@ class MatchManager(
         )
     }
 
+    fun emitRemoteEvent(event: LanEvent) {
+        _events.tryEmit(event)
+    }
+
     fun release() {
         cancelTimers()
         scope.cancel()

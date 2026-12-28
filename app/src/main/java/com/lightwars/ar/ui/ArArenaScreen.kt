@@ -59,6 +59,7 @@ import com.lightwars.ar.combat.HitZone
 import com.lightwars.ar.combat.HitboxSystem
 import com.lightwars.ar.network.GameMode
 import com.lightwars.ar.network.HybridLanEngine
+import com.lightwars.ar.network.LanEvent
 import com.lightwars.ar.network.LaserTracer
 import com.lightwars.ar.network.MatchPhase
 import com.lightwars.ar.network.PlayerPosePacket
@@ -151,11 +152,63 @@ fun ArArenaScreen(
 
     val rng = remember { Random(2026) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(settings.hapticsEnabled, settings.depthOcclusionEnabled) {
         haptics.enabled = settings.hapticsEnabled
+        arController.setDepthOcclusionEnabled(settings.depthOcclusionEnabled)
+    }
+
+    LaunchedEffect(matchSnap.config.mode, matchSnap.players.size) {
         combatController.spawn()
-        if (droneState.drones.isEmpty()) {
+        val isActivePvp = matchSnap.players.size > 1 && matchSnap.config.mode != GameMode.SOLO_DRONE_WAVES
+        if (isActivePvp) {
+            droneManager.clear()
+        } else if (droneState.drones.isEmpty()) {
             droneManager.startWaves()
+        }
+    }
+
+    LaunchedEffect(lanEngine) {
+        lanEngine.matchManager.events.collect { event ->
+            when (event) {
+                is LanEvent.DamageApplied -> {
+                    if (event.targetId == lanEngine.localPlayerId) {
+                        val outcome = combatController.applyDamage(event.damage)
+                        if (outcome.applied) {
+                            val shooterPose = remotePoses[event.shooterId]
+                            if (shooterPose != null) {
+                                val rel = shooterPose.position - uiState.cameraPoseShared.position
+                                damageArcAngle = atan2(rel.z, rel.x) * 180f / PI.toFloat()
+                                damageArcAlpha = 1.0f
+                            }
+                            haptics.onDamageTaken(outcome.shieldBroken)
+                            if (outcome.shieldBroken) {
+                                soundEngine.play(SoundEffect.SHIELD_BREAK, settings.effectiveSfxVolume())
+                                floatingNumbers.add(FloatingDamageVfx("SHIELD BREAK!", 0.5f, 0.30f, PlasmaRose, isCrit = true))
+                            }
+                        }
+                    }
+                }
+                is LanEvent.KillEvent -> {
+                    if (!event.targetId.startsWith("drone-")) {
+                        val shooterName = matchSnap.players.find { it.playerId == event.shooterId }?.displayName ?: event.shooterId.take(6)
+                        val targetName = matchSnap.players.find { it.playerId == event.targetId }?.displayName ?: event.targetId.take(6)
+                        killfeed.add(
+                            KillfeedEntry(
+                                id = nextKillId++,
+                                text = "$shooterName ▸ $targetName",
+                                accent = if (event.shooterId == lanEngine.localPlayerId) SignalGreen else PlasmaRose
+                            )
+                        )
+                    }
+                }
+                is LanEvent.RespawnEvent -> {
+                    if (event.playerId == lanEngine.localPlayerId) {
+                        combatController.spawn()
+                        weaponController.refillAll()
+                    }
+                }
+                else -> Unit
+            }
         }
     }
 
@@ -547,8 +600,9 @@ fun ArArenaScreen(
                     if (mode == ArMode.SIMULATION_NO_AR) {
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             HudPill("SCAN", SignalGreen) { simController.simulateMarkerScan() }
-                            HudPill("◀", NeonCyan) { simController.rotateViewBy(-15f) }
-                            HudPill("▶", NeonCyan) { simController.rotateViewBy(15f) }
+                            val turnStep = 15f * settings.clampedSensitivity()
+                            HudPill("◀", NeonCyan) { simController.rotateViewBy(-turnStep) }
+                            HudPill("▶", NeonCyan) { simController.rotateViewBy(turnStep) }
                             val w = simState.simulatedWallDistanceMeters
                             HudPill(if (w == 2.0f) "W:2m" else "WALL", if (w == 2.0f) PlasmaRose else TextMuted) {
                                 simController.setSimulatedWallDistance(if (w == 2.0f) null else 2.0f)

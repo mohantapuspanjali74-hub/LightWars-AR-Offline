@@ -210,4 +210,11 @@ class ARSessionController(
     fun onCameraPermissionChanged(granted: Boolean) {
         _uiState.update { it.copy(cameraPermissionGranted = granted) }
     }
+
+    fun setDepthOcclusionEnabled(enabled: Boolean) {
+        depthEnabled = enabled && _uiState.value.depthSupported
+        if (!depthEnabled) {
+            _uiState.update { it.copy(centerDepthMeters = null, depthSource = DepthSource.UNAVAILABLE) }
+        }
+    }
 }

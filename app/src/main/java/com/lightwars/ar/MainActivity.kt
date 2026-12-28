@@ -249,9 +249,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        discoveryManager.stopAll()
-        lanEngine.stop()
-        lanEngine.matchManager.release()
+        discoveryManager.release()
+        lanEngine.release()
         soundEngine.release()
         super.onDestroy()
     }

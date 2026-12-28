@@ -391,10 +391,12 @@ fun LanLobbyScreen(
                 }
 
                 // Team / Ready / Start / Arena Controls
-                if (snapshot.config.mode == GameMode.TEAM_DEATHMATCH && role != NetworkRole.IDLE) {
+                if (role != NetworkRole.IDLE && role != NetworkRole.SOLO) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        LobbyChip("TEAM RED", PlasmaRose, false) { lanEngine.selectTeam(Team.RED) }
-                        LobbyChip("TEAM BLUE", NeonCyan, false) { lanEngine.selectTeam(Team.BLUE) }
+                        if (snapshot.config.mode == GameMode.TEAM_DEATHMATCH) {
+                            LobbyChip("TEAM RED", PlasmaRose, false) { lanEngine.selectTeam(Team.RED) }
+                            LobbyChip("TEAM BLUE", NeonCyan, false) { lanEngine.selectTeam(Team.BLUE) }
+                        }
                         LobbyChip("TOGGLE READY", SignalGreen, false) { lanEngine.toggleReady() }
                     }
                 }

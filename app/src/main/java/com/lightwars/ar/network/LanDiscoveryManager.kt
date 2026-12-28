@@ -201,6 +201,11 @@ class LanDiscoveryManager(
         releaseMulticastLock()
     }
 
+    fun release() {
+        stopAll()
+        nsdExecutor.shutdownNow()
+    }
+
     private fun upsertHost(host: DiscoveredHost) {
         synchronized(hostMap) {
             hostMap[host.hostId] = host
