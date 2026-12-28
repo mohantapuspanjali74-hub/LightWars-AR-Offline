@@ -1,6 +1,7 @@
 package com.lightwars.ar
 
 import com.lightwars.ar.ar.Vec3
+import com.lightwars.ar.network.ConnectionMode
 import com.lightwars.ar.network.DiscoveredHost
 import com.lightwars.ar.network.GameMode
 import com.lightwars.ar.network.HybridLanEngine
@@ -14,7 +15,9 @@ import com.lightwars.ar.network.MatchManager
 import com.lightwars.ar.network.MatchPhase
 import com.lightwars.ar.network.MatchSnapshot
 import com.lightwars.ar.network.PlayerPosePacket
+import com.lightwars.ar.network.PoseSynchronizer
 import com.lightwars.ar.network.Team
+import com.lightwars.ar.network.TransportKind
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -223,5 +226,45 @@ class LanProtocolAndMatchTest {
             client.matchManager.release()
             host.matchManager.release()
         }
+    }
+
+    @Test
+    fun poseSynchronizer_dropsOutOfOrderSmoothsLerpSlerpAndFlagsResync() {
+        val sync = PoseSynchronizer(interpRatePerSec = 14f)
+        val p1 = PlayerPosePacket("r1", Vec3(0f, 1.5f, 0f), yawRadians = 3.0f, pitchRadians = 0f, isFiring = false, sequence = 10, timestampMs = 1_000L)
+        assertTrue(sync.onPacketReceived(p1, nowLocalMs = 1_000L))
+
+        // Out-of-order / duplicate sequence rejected
+        assertFalse(sync.onPacketReceived(p1.copy(sequence = 9, position = Vec3(-5f, 1.5f, 0f)), nowLocalMs = 1_010L))
+        assertFalse(sync.onPacketReceived(p1.copy(sequence = 10), nowLocalMs = 1_015L))
+
+        // Forward packet crossing +pi -> -pi yaw wrap and moving +1.0m on X
+        val p2 = p1.copy(position = Vec3(1.0f, 1.5f, 0f), yawRadians = -3.0f, sequence = 11, timestampMs = 1_050L)
+        assertTrue(sync.onPacketReceived(p2, nowLocalMs = 1_050L))
+
+        // Sample intermediate 60 FPS frame: should Lerp between 0..1 and Slerp across ±pi (not through 0!)
+        val mid = sync.sampleSmoothedPoses(nowLocalMs = 1_066L)["r1"]!!
+        assertTrue("Expected smoothed X between 0 and 1, got ${mid.position.x}", mid.position.x > 0.05f && mid.position.x < 1.2f)
+        assertTrue("Expected Slerp to take short ±pi arc, got yaw=${mid.yawRadians}", kotlin.math.abs(mid.yawRadians) > 2.5f)
+
+        // Large sequence gap flags peer for automatic re-sync
+        val gapped = p2.copy(sequence = 30, timestampMs = 1_500L)
+        assertTrue(sync.onPacketReceived(gapped, nowLocalMs = 1_500L))
+        assertTrue(sync.consumeResyncRequests(nowLocalMs = 1_510L).contains("r1"))
+
+        // Stalled peer triggers re-sync after stale timeout
+        assertTrue(sync.consumeResyncRequests(nowLocalMs = 3_500L).contains("r1"))
+    }
+
+    @Test
+    fun prsyncEventAndConnectionBadges_roundTripCleanly() {
+        val decoded = LanProtocol.decodeEvent(LanProtocol.encodeEvent(LanEvent.PoseResyncRequest("p-drop")))
+        assertTrue(decoded is LanEvent.PoseResyncRequest)
+        assertEquals("p-drop", (decoded as LanEvent.PoseResyncRequest).requesterId)
+        assertEquals("BT+WiFi", ConnectionMode.AUTO_HYBRID.badge)
+        assertEquals("BT+WiFi", ConnectionMode.BLUETOOTH_WIFI_DIRECT.badge)
+        assertEquals("LAN", ConnectionMode.LAN_HOTSPOT.badge)
+        assertEquals("BT+WiFi", TransportKind.NEARBY_BT_WIFI.badge)
+        assertEquals("LAN", TransportKind.LAN_UDP_TCP.badge)
     }
 }

@@ -28,7 +28,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -56,7 +56,7 @@ jobs:
             exit 1
           fi
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            OUT_APK="fps-Ar-offline.apk"
+            OUT_APK="fps-Ar-offline-${GITHUB_REF_NAME}.apk"
           else
             OUT_APK="fps-Ar-offline.apk"
           fi

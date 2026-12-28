@@ -25,6 +25,7 @@ sealed class LanEvent {
     data class LobbySync(val snapshot: MatchSnapshot) : LanEvent()
     data class Ping(val senderId: String, val nonceMs: Long) : LanEvent()
     data class Pong(val senderId: String, val nonceMs: Long) : LanEvent()
+    data class PoseResyncRequest(val requesterId: String) : LanEvent()
 }
 
 /**
@@ -182,6 +183,8 @@ object LanProtocol {
             "PING|${esc(event.senderId)}|${event.nonceMs}"
         is LanEvent.Pong ->
             "PONG|${esc(event.senderId)}|${event.nonceMs}"
+        is LanEvent.PoseResyncRequest ->
+            "PRSYNC|${esc(event.requesterId)}"
         is LanEvent.LobbySync -> encodeLobbySync(event.snapshot)
     }
 
@@ -205,6 +208,7 @@ object LanProtocol {
                 "REMATCH" -> LanEvent.RematchRequest(unesc(p[1]))
                 "PING" -> LanEvent.Ping(unesc(p[1]), p[2].toLong())
                 "PONG" -> LanEvent.Pong(unesc(p[1]), p[2].toLong())
+                "PRSYNC" -> LanEvent.PoseResyncRequest(unesc(p[1]))
                 "SYNC" -> decodeLobbySync(p)
                 else -> null
             }

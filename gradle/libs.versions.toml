@@ -9,6 +9,7 @@ composeBom = "2025.12.00"
 coroutines = "1.10.2"
 arsceneview = "2.3.5"
 arcore = "1.52.0"
+playServicesNearby = "19.5.1"
 junit = "4.13.2"
 
 [libraries]
@@ -33,6 +34,7 @@ kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 
 arsceneview = { group = "io.github.sceneview", name = "arsceneview", version.ref = "arsceneview" }
 arcore = { group = "com.google.ar", name = "core", version.ref = "arcore" }
+play-services-nearby = { group = "com.google.android.gms", name = "play-services-nearby", version.ref = "playServicesNearby" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 

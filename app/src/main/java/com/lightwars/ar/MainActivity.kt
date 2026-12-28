@@ -2,7 +2,6 @@ package com.lightwars.ar
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -29,6 +28,8 @@ import com.lightwars.ar.combat.CombatController
 import com.lightwars.ar.combat.HapticsController
 import com.lightwars.ar.network.HybridLanEngine
 import com.lightwars.ar.network.LanDiscoveryManager
+import com.lightwars.ar.network.NearbyConnectionsEngine
+import com.lightwars.ar.network.NearbyPermissions
 import com.lightwars.ar.network.PlayerPosePacket
 import com.lightwars.ar.settings.SettingsRepository
 import com.lightwars.ar.ui.ArArenaScreen
@@ -58,13 +59,14 @@ private enum class AppDestination {
 }
 
 /**
- * Landscape-locked host Activity wiring the complete Milestone 5 navigation flow,
- * persistent SettingsRepository, offline LAN engine, AR session, combat, drones, and synth audio.
+ * Landscape-locked host Activity wiring the complete navigation flow,
+ * persistent SettingsRepository, hybrid BT+WiFi / LAN multiplayer, AR session, combat, drones, and synth audio.
  */
 class MainActivity : ComponentActivity() {
     private var installRequested = false
     private lateinit var lanEngine: HybridLanEngine
     private lateinit var discoveryManager: LanDiscoveryManager
+    private lateinit var nearbyEngine: NearbyConnectionsEngine
     private lateinit var soundEngine: SynthSoundEngine
     private lateinit var haptics: HapticsController
     private lateinit var settingsRepo: SettingsRepository
@@ -84,7 +86,9 @@ class MainActivity : ComponentActivity() {
         val combatController = CombatController(callsign = initialSettings.playerCallsign)
         val droneManager = DroneWaveManager()
         discoveryManager = LanDiscoveryManager(applicationContext)
+        nearbyEngine = NearbyConnectionsEngine(applicationContext)
         lanEngine = HybridLanEngine(localPlayerNameInitial = initialSettings.playerCallsign)
+        lanEngine.attachNearbyEngine(nearbyEngine)
         soundEngine = SynthSoundEngine(applicationContext)
         haptics = HapticsController(applicationContext, enabled = initialSettings.hapticsEnabled)
 
@@ -113,13 +117,13 @@ class MainActivity : ComponentActivity() {
                 var defaultWeapon by remember { mutableStateOf(WeaponId.LIGHT_RIFLE) }
 
                 var cameraGranted by remember { mutableStateOf(hasCameraPermission()) }
-                var wifiReady by remember { mutableStateOf(hasNearbyWifiPermission()) }
+                var btWifiGranted by remember { mutableStateOf(NearbyPermissions.hasAllConnectionPermissions(this@MainActivity)) }
 
                 val multiPermissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestMultiplePermissions()
                 ) { results ->
                     cameraGranted = results[Manifest.permission.CAMERA] == true || hasCameraPermission()
-                    wifiReady = hasNearbyWifiPermission()
+                    btWifiGranted = NearbyPermissions.hasAllConnectionPermissions(this@MainActivity)
                     arController.onCameraPermissionChanged(cameraGranted)
                 }
 
@@ -136,15 +140,11 @@ class MainActivity : ComponentActivity() {
                 when (destination) {
                     AppDestination.SPLASH -> SplashPermissionsScreen(
                         cameraGranted = cameraGranted,
-                        wifiReady = wifiReady,
+                        wifiReady = btWifiGranted,
                         arStatus = arStatus,
                         versionName = BuildConfig.VERSION_NAME,
                         onRequestPermissions = {
-                            val perms = mutableListOf(Manifest.permission.CAMERA)
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                perms.add(Manifest.permission.NEARBY_WIFI_DEVICES)
-                            }
-                            multiPermissionLauncher.launch(perms.toTypedArray())
+                            multiPermissionLauncher.launch(NearbyPermissions.requiredStartupPermissions())
                         },
                         onContinue = { destination = AppDestination.MENU }
                     )
@@ -177,6 +177,11 @@ class MainActivity : ComponentActivity() {
                     AppDestination.LOBBY -> LanLobbyScreen(
                         lanEngine = lanEngine,
                         discoveryManager = discoveryManager,
+                        nearbyEngine = nearbyEngine,
+                        hasBtWifiPermissions = btWifiGranted,
+                        onRequestBtWifiPermissions = {
+                            multiPermissionLauncher.launch(NearbyPermissions.requiredConnectionPermissions())
+                        },
                         defaultPlayerName = settings.playerCallsign,
                         initialTab = lobbyTab,
                         onBack = { destination = AppDestination.MENU },
@@ -278,6 +283,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         discoveryManager.release()
+        nearbyEngine.release()
         lanEngine.release()
         soundEngine.release()
         super.onDestroy()
@@ -285,13 +291,6 @@ class MainActivity : ComponentActivity() {
 
     private fun hasCameraPermission(): Boolean =
         ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-
-    private fun hasNearbyWifiPermission(): Boolean =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            ContextCompat.checkSelfPermission(this, Manifest.permission.NEARBY_WIFI_DEVICES) == PackageManager.PERMISSION_GRANTED
-        } else {
-            true
-        }
 
     private fun ensureArCoreReady(): Boolean {
         return try {

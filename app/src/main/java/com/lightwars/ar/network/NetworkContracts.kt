@@ -65,10 +65,23 @@ data class DiscoveredHost(
     val lastSeenEpochMs: Long = System.currentTimeMillis()
 )
 
-enum class DiscoverySource {
-    UDP_BROADCAST,
-    NSD_MDNS,
-    MANUAL_IP
+enum class ConnectionMode(val label: String, val badge: String) {
+    AUTO_HYBRID("Auto (Bluetooth + Wi-Fi)", "BT+WiFi"),
+    BLUETOOTH_WIFI_DIRECT("Bluetooth / Wi-Fi Direct", "BT+WiFi"),
+    LAN_HOTSPOT("Wi-Fi / Hotspot LAN", "LAN")
+}
+
+enum class TransportKind(val badge: String) {
+    NONE("OFFLINE"),
+    LAN_UDP_TCP("LAN"),
+    NEARBY_BT_WIFI("BT+WiFi")
+}
+
+enum class DiscoverySource(val badge: String) {
+    UDP_BROADCAST("LAN"),
+    NSD_MDNS("LAN"),
+    MANUAL_IP("LAN"),
+    NEARBY_BT_WIFI("BT+WiFi")
 }
 
 data class LobbyPlayer(

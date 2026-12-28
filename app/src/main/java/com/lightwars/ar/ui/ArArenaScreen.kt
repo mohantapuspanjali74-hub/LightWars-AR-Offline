@@ -71,6 +71,7 @@ import com.lightwars.ar.network.LaserTracer
 import com.lightwars.ar.network.MatchPhase
 import com.lightwars.ar.network.PlayerPosePacket
 import com.lightwars.ar.network.Team
+import com.lightwars.ar.network.TransportKind
 import com.lightwars.ar.settings.GameSettings
 import com.lightwars.ar.settings.HudElementId
 import com.lightwars.ar.settings.ScopeMode
@@ -129,7 +130,8 @@ fun ArArenaScreen(
     val weaponState by weaponController.state.collectAsState()
     val combatState by combatController.state.collectAsState()
     val droneState by droneManager.state.collectAsState()
-    val remotePoses by lanEngine.remotePoses.collectAsState()
+    val rawRemotePoses by lanEngine.remotePoses.collectAsState()
+    val activeTransport by lanEngine.activeTransport.collectAsState()
     val matchSnap by lanEngine.matchManager.snapshot.collectAsState()
 
     val uiState = if (mode == ArMode.LIVE_AR) arState else simState
@@ -142,6 +144,8 @@ fun ArArenaScreen(
     val casings = remember { mutableStateListOf<CasingParticleVfx>() }
     val floatingNumbers = remember { mutableStateListOf<FloatingDamageVfx>() }
     val killfeed = remember { mutableStateListOf<KillfeedEntry>() }
+    var smoothedRemotePoses by remember { mutableStateOf<Map<String, PlayerPosePacket>>(emptyMap()) }
+    val remotePoses = if (smoothedRemotePoses.isNotEmpty()) smoothedRemotePoses else rawRemotePoses
     val glbOverridePath = remember(weaponState.spec.id) {
         WeaponModelHooks.resolveOverrideAsset(context, weaponState.spec)
     }
@@ -445,6 +449,7 @@ fun ArArenaScreen(
             hitMarkerAlpha = (hitMarkerAlpha - dt * 4.2f).coerceAtLeast(0f)
             damageArcAlpha = (damageArcAlpha - dt * 1.4f).coerceAtLeast(0f)
 
+            smoothedRemotePoses = lanEngine.sampleSmoothedRemotePoses(nowMs)
             weaponController.tick(dt, nowMs)
             val respawned = combatController.tick(dt, nowMs)
             if (respawned) weaponController.refillAll(nowMs)
@@ -713,6 +718,25 @@ fun ArArenaScreen(
                     Text(formatMatchTimer(matchSnap.remainingSeconds), color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace)
                     Text("${droneState.totalDestroyed} KO", color = SignalGreen, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace)
                 }
+                val transportBadge = when {
+                    matchSnap.config.mode == GameMode.SOLO_DRONE_WAVES -> "SOLO"
+                    activeTransport == TransportKind.NEARBY_BT_WIFI -> "BT+WiFi"
+                    activeTransport == TransportKind.LAN_UDP_TCP -> "LAN"
+                    else -> "OFFLINE"
+                }
+                val transportColor = when (transportBadge) {
+                    "BT+WiFi" -> SignalGreen
+                    "LAN" -> NeonCyan
+                    "SOLO" -> AmberWarn
+                    else -> TextMuted
+                }
+                Text(
+                    text = transportBadge,
+                    color = transportColor,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = FontFamily.Monospace
+                )
                 Text("${localPing}ms", color = if (localPing < 60) SignalGreen else AmberWarn, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
                 HudPill("PAUSE", TextMuted) { paused = true }
             }

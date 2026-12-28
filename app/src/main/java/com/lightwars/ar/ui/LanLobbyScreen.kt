@@ -39,15 +39,19 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lightwars.ar.network.ConnectionMode
 import com.lightwars.ar.network.DiscoveredHost
+import com.lightwars.ar.network.DiscoverySource
 import com.lightwars.ar.network.GameMode
 import com.lightwars.ar.network.HybridLanEngine
 import com.lightwars.ar.network.LanDiscoveryManager
 import com.lightwars.ar.network.LobbyPlayer
 import com.lightwars.ar.network.MatchConfig
 import com.lightwars.ar.network.MatchPhase
+import com.lightwars.ar.network.NearbyConnectionsEngine
 import com.lightwars.ar.network.NetworkRole
 import com.lightwars.ar.network.Team
+import com.lightwars.ar.network.TransportKind
 import com.lightwars.ar.ui.theme.AmberWarn
 import com.lightwars.ar.ui.theme.NeonCyan
 import com.lightwars.ar.ui.theme.PlasmaRose
@@ -67,6 +71,9 @@ enum class LobbyInitialTab { HOST, JOIN, SOLO }
 fun LanLobbyScreen(
     lanEngine: HybridLanEngine,
     discoveryManager: LanDiscoveryManager,
+    nearbyEngine: NearbyConnectionsEngine? = null,
+    hasBtWifiPermissions: Boolean = true,
+    onRequestBtWifiPermissions: () -> Unit = {},
     defaultPlayerName: String,
     initialTab: LobbyInitialTab = LobbyInitialTab.HOST,
     onBack: () -> Unit,
@@ -75,8 +82,28 @@ fun LanLobbyScreen(
     val scope = rememberCoroutineScope()
     val role by lanEngine.role.collectAsState()
     val snapshot by lanEngine.matchManager.snapshot.collectAsState()
-    val hosts by discoveryManager.discoveredHosts.collectAsState()
+    val connectionMode by lanEngine.connectionMode.collectAsState()
+    val activeTransport by lanEngine.activeTransport.collectAsState()
+    val lanHosts by discoveryManager.discoveredHosts.collectAsState()
+    val nearbyHosts = if (nearbyEngine != null) {
+        nearbyEngine.discoveredEndpoints.collectAsState().value
+    } else {
+        emptyList()
+    }
+    val nearbyStatus = if (nearbyEngine != null) {
+        nearbyEngine.statusText.collectAsState().value
+    } else {
+        null
+    }
     val connError by lanEngine.connectionError.collectAsState()
+
+    val hosts = remember(lanHosts, nearbyHosts, connectionMode) {
+        when (connectionMode) {
+            ConnectionMode.AUTO_HYBRID -> nearbyHosts + lanHosts
+            ConnectionMode.BLUETOOTH_WIFI_DIRECT -> nearbyHosts
+            ConnectionMode.LAN_HOTSPOT -> lanHosts
+        }
+    }
 
     var activeTab by remember(initialTab) {
         mutableStateOf(
@@ -95,16 +122,22 @@ fun LanLobbyScreen(
     var selectedKillLimit by remember { mutableStateOf(25) }
 
     val localIp = remember { LanDiscoveryManager.localIpv4Address() ?: "No Wi-Fi/Hotspot IP" }
+    val needsNearbyPerms = connectionMode != ConnectionMode.LAN_HOTSPOT && !hasBtWifiPermissions
 
-    // Automatically manage discovery listener when switching to Join tab
-    DisposableEffect(activeTab, role) {
+    // Automatically manage LAN + Nearby BT/Wi-Fi discovery when switching to Join tab
+    DisposableEffect(activeTab, role, connectionMode, hasBtWifiPermissions) {
+        val canScanLan = connectionMode != ConnectionMode.BLUETOOTH_WIFI_DIRECT
+        val canScanNearby = connectionMode != ConnectionMode.LAN_HOTSPOT && hasBtWifiPermissions
         if (activeTab == LobbyTab.JOIN && role == NetworkRole.IDLE) {
-            discoveryManager.startListening()
+            if (canScanLan) discoveryManager.startListening() else discoveryManager.stopListening()
+            if (canScanNearby) nearbyEngine?.startDiscovery() else nearbyEngine?.stopDiscovery()
         } else if (activeTab != LobbyTab.JOIN) {
             discoveryManager.stopListening()
+            nearbyEngine?.stopDiscovery()
         }
         onDispose {
             discoveryManager.stopListening()
+            nearbyEngine?.stopDiscovery()
         }
     }
 
@@ -128,18 +161,19 @@ fun LanLobbyScreen(
             ) {
                 LobbyChip("◀ MENU", TextMuted, false) {
                     discoveryManager.stopAll()
+                    nearbyEngine?.stopDiscovery()
                     onBack()
                 }
                 Column {
                     Text(
-                        text = "OFFLINE LAN LOBBY",
+                        text = "OFFLINE MULTIPLAYER LOBBY",
                         color = TextPrimary,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 1.5.sp
+                        letterSpacing = 1.4.sp
                     )
                     Text(
-                        text = "Device IP: $localIp • Zero Internet",
+                        text = "IP: $localIp • Mode: ${connectionMode.badge} • Zero Internet",
                         color = NeonCyan,
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace
@@ -188,6 +222,42 @@ fun LanLobbyScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                // 3-Mode Offline Connection Selector
+                Text("CONNECTION MODE", color = TextMuted, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ConnectionMode.entries.forEach { mode ->
+                        LobbyChip(
+                            label = when (mode) {
+                                ConnectionMode.AUTO_HYBRID -> "Auto (BT+WiFi)"
+                                ConnectionMode.BLUETOOTH_WIFI_DIRECT -> "BT / Wi-Fi Direct"
+                                ConnectionMode.LAN_HOTSPOT -> "Hotspot LAN"
+                            },
+                            accent = when (mode) {
+                                ConnectionMode.AUTO_HYBRID -> SignalGreen
+                                ConnectionMode.BLUETOOTH_WIFI_DIRECT -> NeonCyan
+                                ConnectionMode.LAN_HOTSPOT -> AmberWarn
+                            },
+                            active = connectionMode == mode
+                        ) {
+                            lanEngine.setConnectionMode(mode)
+                        }
+                    }
+                }
+
+                if (needsNearbyPerms) {
+                    LobbyButton("GRANT BLUETOOTH & WI-FI PERMISSIONS", AmberWarn, filled = true) {
+                        onRequestBtWifiPermissions()
+                    }
+                }
+                if (nearbyStatus != null && connectionMode != ConnectionMode.LAN_HOTSPOT) {
+                    Text(
+                        text = nearbyStatus,
+                        color = NeonCyan,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+
                 when (activeTab) {
                     LobbyTab.HOST -> {
                         Text("GAME MODE", color = TextMuted, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
@@ -229,11 +299,11 @@ fun LanLobbyScreen(
 
                         Spacer(modifier = Modifier.height(4.dp))
                         if (role != NetworkRole.HOST) {
-                            LobbyButton("START HOSTING (HOTSPOT/LAN)", NeonCyan, filled = true) {
+                            LobbyButton("START HOSTING (${connectionMode.badge})", NeonCyan, filled = true) {
                                 scope.launch {
                                     val cfg = MatchConfig(selectedMode, selectedMinutes * 60, selectedKillLimit)
                                     val result = lanEngine.startHost(playerName.ifBlank { "Host" }, cfg)
-                                    if (result.isSuccess) {
+                                    if (result.isSuccess && connectionMode != ConnectionMode.BLUETOOTH_WIFI_DIRECT) {
                                         discoveryManager.startAdvertising(hostProvider = { lanEngine.buildDiscoveryBeacon() })
                                     }
                                 }
@@ -253,9 +323,9 @@ fun LanLobbyScreen(
                         ) {
                             LanScanningRadar()
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text("LAN SERVER BROWSER", color = SignalGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                                Text("SERVER BROWSER (${connectionMode.badge})", color = SignalGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                                 Text(
-                                    text = if (hosts.isEmpty()) "Scanning hotspot/Wi-Fi (UDP + NSD)..." else "${hosts.size} active room(s) found",
+                                    text = if (hosts.isEmpty()) "Scanning nearby Bluetooth / Wi-Fi / LAN..." else "${hosts.size} active room(s) found",
                                     color = TextMuted,
                                     fontSize = 11.sp
                                 )
@@ -264,69 +334,79 @@ fun LanLobbyScreen(
                         if (hosts.isNotEmpty()) {
                             hosts.forEach { host ->
                                 HostRow(host = host) {
-                                    scope.launch {
-                                        lanEngine.joinHost(
-                                            hostIp = host.hostAddress,
-                                            displayName = playerName.ifBlank { "Player" },
-                                            tcpPort = host.tcpPort,
-                                            hostUdpPort = host.udpPort
+                                    if (host.source == DiscoverySource.NEARBY_BT_WIFI) {
+                                        lanEngine.joinNearbyHost(
+                                            endpointId = host.hostId,
+                                            displayName = playerName.ifBlank { "Player" }
                                         )
+                                    } else {
+                                        scope.launch {
+                                            lanEngine.joinHost(
+                                                hostIp = host.hostAddress,
+                                                displayName = playerName.ifBlank { "Player" },
+                                                tcpPort = host.tcpPort,
+                                                hostUdpPort = host.udpPort
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
 
-                        Text("MANUAL IP FALLBACK", color = TextMuted, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = manualIp,
-                                onValueChange = {
-                                    manualIp = it.trim()
-                                    manualNotice = null
-                                },
-                                placeholder = { Text("192.168.43.1", fontSize = 12.sp) },
-                                singleLine = true,
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = SignalGreen,
-                                    unfocusedBorderColor = TextMuted.copy(alpha = 0.4f),
-                                    focusedTextColor = TextPrimary,
-                                    unfocusedTextColor = TextPrimary
-                                ),
-                                modifier = Modifier.weight(1f)
-                            )
-                            LobbyChip("JOIN IP", SignalGreen, true) {
-                                val added = discoveryManager.addManualHost(manualIp)
-                                if (added == null) {
-                                    manualNotice = "Enter valid IPv4 (e.g. 192.168.43.1)"
-                                } else {
-                                    manualNotice = "Connecting to ${added.hostAddress}..."
-                                    scope.launch {
-                                        lanEngine.joinHost(
-                                            hostIp = added.hostAddress,
-                                            displayName = playerName.ifBlank { "Player" },
-                                            tcpPort = added.tcpPort,
-                                            hostUdpPort = added.udpPort
-                                        )
+                        if (connectionMode != ConnectionMode.BLUETOOTH_WIFI_DIRECT) {
+                            Text("MANUAL IP FALLBACK", color = TextMuted, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = manualIp,
+                                    onValueChange = {
+                                        manualIp = it.trim()
+                                        manualNotice = null
+                                    },
+                                    placeholder = { Text("192.168.43.1", fontSize = 12.sp) },
+                                    singleLine = true,
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = SignalGreen,
+                                        unfocusedBorderColor = TextMuted.copy(alpha = 0.4f),
+                                        focusedTextColor = TextPrimary,
+                                        unfocusedTextColor = TextPrimary
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                LobbyChip("JOIN IP", SignalGreen, true) {
+                                    val added = discoveryManager.addManualHost(manualIp)
+                                    if (added == null) {
+                                        manualNotice = "Enter valid IPv4 (e.g. 192.168.43.1)"
+                                    } else {
+                                        manualNotice = "Connecting to ${added.hostAddress}..."
+                                        scope.launch {
+                                            lanEngine.joinHost(
+                                                hostIp = added.hostAddress,
+                                                displayName = playerName.ifBlank { "Player" },
+                                                tcpPort = added.tcpPort,
+                                                hostUdpPort = added.udpPort
+                                            )
+                                        }
                                     }
                                 }
                             }
-                        }
-                        if (manualNotice != null) {
-                            Text(manualNotice!!, color = AmberWarn, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                            if (manualNotice != null) {
+                                Text(manualNotice!!, color = AmberWarn, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                            }
                         }
                     }
 
                     LobbyTab.SOLO -> {
                         Text(
-                            text = "Single-phone offline mode. Survive escalating drone waves with zero Wi-Fi or hotspot required.",
+                            text = "Single-phone offline mode. Survive escalating drone waves with zero Wi-Fi, Bluetooth, or hotspot required.",
                             color = TextMuted,
                             fontSize = 12.sp
                         )
                         LobbyButton("LAUNCH SOLO DRONE WAVES", AmberWarn, filled = true) {
                             discoveryManager.stopAll()
+                            nearbyEngine?.stopAll()
                             lanEngine.startSoloDroneWaves(playerName.ifBlank { "Solo-01" })
                         }
                     }
@@ -342,7 +422,7 @@ fun LanLobbyScreen(
                 }
             }
 
-            // Right panel: Live Roster, Teams, Ping & Match Actions
+            // Right panel: Live Roster, Teams, Connection Badge, Ping & Match Actions
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -365,10 +445,17 @@ fun LanLobbyScreen(
                         fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.Monospace
                     )
+                    val localPing = snapshot.players.find { it.playerId == lanEngine.localPlayerId }?.pingMs ?: 0L
+                    val badgeColor = when (activeTransport) {
+                        TransportKind.NEARBY_BT_WIFI -> SignalGreen
+                        TransportKind.LAN_UDP_TCP -> NeonCyan
+                        TransportKind.NONE -> TextMuted
+                    }
                     Text(
-                        text = "ROLE: ${role.name}",
-                        color = NeonCyan,
+                        text = "${activeTransport.badge} • ${localPing}ms • ${role.name}",
+                        color = badgeColor,
                         fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.Monospace
                     )
                 }
@@ -420,27 +507,40 @@ fun LanLobbyScreen(
 
 @Composable
 private fun HostRow(host: DiscoveredHost, onClick: () -> Unit) {
+    val sourceColor = if (host.source == DiscoverySource.NEARBY_BT_WIFI) SignalGreen else NeonCyan
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
             .background(SlateSurfaceRaised)
-            .border(1.dp, SignalGreen.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+            .border(1.dp, sourceColor.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Column {
-            Text(host.hostName, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(host.hostName, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    text = host.source.badge,
+                    color = sourceColor,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
             Text(
-                "${host.hostAddress} • ${host.mode.label} • ${host.playerCount}/${host.maxPlayers}",
+                "${if (host.source == DiscoverySource.NEARBY_BT_WIFI) "Direct P2P" else host.hostAddress} • ${host.mode.label} • ${host.playerCount}/${host.maxPlayers}",
                 color = TextMuted,
                 fontSize = 10.sp,
                 fontFamily = FontFamily.Monospace
             )
         }
-        Text("JOIN", color = SignalGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+        Text("JOIN", color = sourceColor, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
     }
 }
 
