@@ -575,6 +575,7 @@ private fun StepCard(title: String, body: String, accent: Color) {
 fun SettingsScreen(
     settings: GameSettings,
     onUpdate: ((GameSettings) -> GameSettings) -> Unit,
+    onOpenHudEditor: () -> Unit = {},
     onReset: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -668,6 +669,13 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 SectionLabel("CONTROLS & HUD")
+                MenuActionCard(
+                    title = "CUSTOMIZE HUD",
+                    subtitle = "Drag, resize, opacity & claw presets",
+                    accent = NeonCyan,
+                    highlighted = true,
+                    onClick = onOpenHudEditor
+                )
                 Text("Scope Button Mode", color = TextPrimary, fontSize = 11.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ScopeMode.entries.forEach { m ->

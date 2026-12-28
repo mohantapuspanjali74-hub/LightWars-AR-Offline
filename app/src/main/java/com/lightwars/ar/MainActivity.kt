@@ -34,6 +34,7 @@ import com.lightwars.ar.settings.SettingsRepository
 import com.lightwars.ar.ui.ArArenaScreen
 import com.lightwars.ar.ui.ArmoryScreen
 import com.lightwars.ar.ui.HowToCalibrateScreen
+import com.lightwars.ar.ui.HudLayoutEditorScreen
 import com.lightwars.ar.ui.LanLobbyScreen
 import com.lightwars.ar.ui.LobbyInitialTab
 import com.lightwars.ar.ui.MainMenuScreen
@@ -51,6 +52,7 @@ private enum class AppDestination {
     ARMORY,
     CALIBRATE_GUIDE,
     SETTINGS,
+    HUD_EDITOR,
     LIVE_AR,
     SIM_AR
 }
@@ -106,6 +108,7 @@ class MainActivity : ComponentActivity() {
                 val settings by settingsRepo.settings.collectAsState()
                 var destination by remember { mutableStateOf(AppDestination.SPLASH) }
                 var previousBeforeSettings by remember { mutableStateOf(AppDestination.MENU) }
+                var previousBeforeHudEditor by remember { mutableStateOf(AppDestination.SETTINGS) }
                 var lobbyTab by remember { mutableStateOf(LobbyInitialTab.HOST) }
                 var defaultWeapon by remember { mutableStateOf(WeaponId.LIGHT_RIFLE) }
 
@@ -199,11 +202,28 @@ class MainActivity : ComponentActivity() {
                             settingsRepo.update(transform)
                             haptics.enabled = settingsRepo.current.hapticsEnabled
                         },
+                        onOpenHudEditor = {
+                            previousBeforeHudEditor = AppDestination.SETTINGS
+                            destination = AppDestination.HUD_EDITOR
+                        },
                         onReset = {
                             settingsRepo.resetDefaults()
                             haptics.enabled = settingsRepo.current.hapticsEnabled
                         },
                         onBack = { destination = previousBeforeSettings }
+                    )
+
+                    AppDestination.HUD_EDITOR -> HudLayoutEditorScreen(
+                        initialLayout = settings.hudLayout,
+                        initialLeftHanded = settings.leftHandedHud,
+                        globalHudOpacity = settings.clampedHudOpacity(),
+                        onSave = { savedLayout, leftHanded ->
+                            settingsRepo.update {
+                                it.copy(hudLayout = savedLayout, leftHandedHud = leftHanded)
+                            }
+                            destination = previousBeforeHudEditor
+                        },
+                        onCancel = { destination = previousBeforeHudEditor }
                     )
 
                     AppDestination.LIVE_AR -> ArArenaScreen(
@@ -220,6 +240,10 @@ class MainActivity : ComponentActivity() {
                         onOpenSettings = {
                             previousBeforeSettings = AppDestination.LIVE_AR
                             destination = AppDestination.SETTINGS
+                        },
+                        onOpenHudEditor = {
+                            previousBeforeHudEditor = AppDestination.LIVE_AR
+                            destination = AppDestination.HUD_EDITOR
                         },
                         onReturnToLobby = { destination = AppDestination.LOBBY },
                         onExitToMenu = { destination = AppDestination.MENU }
@@ -239,6 +263,10 @@ class MainActivity : ComponentActivity() {
                         onOpenSettings = {
                             previousBeforeSettings = AppDestination.SIM_AR
                             destination = AppDestination.SETTINGS
+                        },
+                        onOpenHudEditor = {
+                            previousBeforeHudEditor = AppDestination.SIM_AR
+                            destination = AppDestination.HUD_EDITOR
                         },
                         onReturnToLobby = { destination = AppDestination.LOBBY },
                         onExitToMenu = { destination = AppDestination.MENU }

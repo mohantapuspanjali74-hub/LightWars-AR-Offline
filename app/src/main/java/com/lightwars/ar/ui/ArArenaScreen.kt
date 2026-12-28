@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,6 +43,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -70,6 +72,7 @@ import com.lightwars.ar.network.MatchPhase
 import com.lightwars.ar.network.PlayerPosePacket
 import com.lightwars.ar.network.Team
 import com.lightwars.ar.settings.GameSettings
+import com.lightwars.ar.settings.HudElementId
 import com.lightwars.ar.settings.ScopeMode
 import com.lightwars.ar.ui.theme.AmberWarn
 import com.lightwars.ar.ui.theme.NeonCyan
@@ -98,10 +101,9 @@ import kotlin.random.Random
  * Complete Tactical AR Arena HUD (75%+ camera view unobstructed, notch/safe-area aware):
  * - Center dynamic crosshair + hitmarkers (white hit, gold headshot, red kill)
  * - Directional curved red damage arc + low-HP edge vignette
- * - Top bar: Match timer, team scores / Wave #, LAN ping badge, Pause, one-tap Re-Sync
- * - Top-right: Auto-fading 4-line Killfeed
- * - Bottom-left (or swapped if left-handed): Segmented glowing HP + Shield + rotating AR Motion Radar
- * - Bottom-right (or swapped): Active weapon readout, digital ammo/heat gauge, FIRE/ADS/RELOAD/SWAP
+ * - Top bar: Match timer, team scores / Wave #, LAN ping badge, Pause
+ * - Independently customizable layout (position, size, opacity, visibility) via HudLayoutEditorScreen:
+ *   FIRE, SCOPE, RELOAD, SWAP WEAPON, RE-SYNC, MOTION RADAR, HP/SHIELD BAR, AMMO/HEAT PANEL, KILLFEED
  * - AR Calibration Overlay, Pause Overlay, and End-of-Match Scoreboard
  */
 @Composable
@@ -117,6 +119,7 @@ fun ArArenaScreen(
     soundEngine: SynthSoundEngine,
     haptics: HapticsController,
     onOpenSettings: () -> Unit,
+    onOpenHudEditor: () -> Unit = {},
     onReturnToLobby: () -> Unit,
     onExitToMenu: () -> Unit
 ) {
@@ -677,9 +680,19 @@ fun ArArenaScreen(
             }
         }
 
-        // Minimal edge-anchored Tactical AR HUD
-        Box(modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(10.dp)) {
-            // Top bar: Match timer, scores/wave, LAN ping, Pause, one-tap Re-Sync
+        // Customizable edge-aware Tactical AR HUD (position, scale, opacity, visibility from HudLayoutConfig)
+        val density = LocalDensity.current
+        val hudLayout = settings.hudLayout
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .padding(8.dp)
+        ) {
+            val safeWidthPx = with(density) { maxWidth.toPx().coerceAtLeast(1f) }
+            val safeHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
+
+            // Slim top match-status pill: timer, scores/wave, LAN ping, Pause
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -701,56 +714,62 @@ fun ArArenaScreen(
                     Text("${droneState.totalDestroyed} KO", color = SignalGreen, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace)
                 }
                 Text("${localPing}ms", color = if (localPing < 60) SignalGreen else AmberWarn, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
-                HudPill("RE-SYNC", AmberWarn) {
-                    calibrationOverlayHidden = false
-                    if (mode == ArMode.LIVE_AR) arController.reSyncOrigin() else simController.reSyncOrigin()
-                }
                 HudPill("PAUSE", TextMuted) { paused = true }
             }
 
-            // Top-right auto-fading 4-line Killfeed
-            KillfeedPanel(entries = killfeed, opacity = hudOpacity, modifier = Modifier.align(Alignment.TopEnd).padding(top = 42.dp))
-
-            // Bottom corner clusters (respect Left/Right-Handed HUD swap!)
-            val vitalityAlignment = if (settings.leftHandedHud) Alignment.BottomEnd else Alignment.BottomStart
-            val controlsAlignment = if (settings.leftHandedHud) Alignment.BottomStart else Alignment.BottomEnd
-
-            Row(
-                modifier = Modifier.align(vitalityAlignment),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ArMotionRadar(playerForward = pose.forward, blips = radarBlips, opacity = hudOpacity)
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    if (mode == ArMode.SIMULATION_NO_AR) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            HudPill("SCAN", SignalGreen) { simController.simulateMarkerScan() }
-                            val turnStep = 15f * effectiveSensitivity
-                            HudPill("◀", NeonCyan) { simController.rotateViewBy(-turnStep) }
-                            HudPill("▶", NeonCyan) { simController.rotateViewBy(turnStep) }
-                            val w = simState.simulatedWallDistanceMeters
-                            HudPill(if (w == 2.0f) "W:2m" else "WALL", if (w == 2.0f) PlasmaRose else TextMuted) {
-                                simController.setSimulatedWallDistance(if (w == 2.0f) null else 2.0f)
-                            }
-                        }
+            // 1. RE-SYNC button (movable & toggleable)
+            val reSyncP = hudLayout.placementFor(HudElementId.RE_SYNC)
+            if (reSyncP.visible) {
+                Box(
+                    modifier = Modifier
+                        .placeHudElement(reSyncP, safeWidthPx, safeHeightPx)
+                        .alpha((reSyncP.opacity * hudOpacity).coerceIn(0.15f, 1f))
+                ) {
+                    HudPill("RE-SYNC", AmberWarn) {
+                        calibrationOverlayHidden = false
+                        if (mode == ArMode.LIVE_AR) arController.reSyncOrigin() else simController.reSyncOrigin()
                     }
-                    SegmentedVitalityBars(
-                        health = combatState.health,
-                        maxHealth = CombatDefaults.MAX_HEALTH,
-                        shield = combatState.shield,
-                        maxShield = CombatDefaults.MAX_SHIELD,
-                        spawnShieldActive = combatState.isSpawnShieldActive,
-                        opacity = hudOpacity
-                    )
                 }
             }
 
-            // Action Controls Cluster: Weapon readout, ammo/heat gauge, FIRE / SCOPE / RELOAD / SWAP
-            Column(
-                modifier = Modifier.align(controlsAlignment).alpha(hudOpacity),
-                horizontalAlignment = if (settings.leftHandedHud) Alignment.Start else Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
+            // 2. Killfeed (movable & toggleable)
+            val killfeedP = hudLayout.placementFor(HudElementId.KILLFEED)
+            if (killfeedP.visible) {
+                KillfeedPanel(
+                    entries = killfeed,
+                    opacity = (killfeedP.opacity * hudOpacity).coerceIn(0.15f, 1f),
+                    modifier = Modifier.placeHudElement(killfeedP, safeWidthPx, safeHeightPx)
+                )
+            }
+
+            // 3. Motion Radar (movable & toggleable)
+            val radarP = hudLayout.placementFor(HudElementId.MOTION_RADAR)
+            if (radarP.visible) {
+                ArMotionRadar(
+                    playerForward = pose.forward,
+                    blips = radarBlips,
+                    opacity = (radarP.opacity * hudOpacity).coerceIn(0.15f, 1f),
+                    modifier = Modifier.placeHudElement(radarP, safeWidthPx, safeHeightPx)
+                )
+            }
+
+            // 4. HP / Shield Bar (movable & toggleable)
+            val hpP = hudLayout.placementFor(HudElementId.HP_SHIELD_BAR)
+            if (hpP.visible) {
+                SegmentedVitalityBars(
+                    health = combatState.health,
+                    maxHealth = CombatDefaults.MAX_HEALTH,
+                    shield = combatState.shield,
+                    maxShield = CombatDefaults.MAX_SHIELD,
+                    spawnShieldActive = combatState.isSpawnShieldActive,
+                    opacity = (hpP.opacity * hudOpacity).coerceIn(0.15f, 1f),
+                    modifier = Modifier.placeHudElement(hpP, safeWidthPx, safeHeightPx)
+                )
+            }
+
+            // 5. Ammo / Heat Panel (movable & toggleable)
+            val ammoP = hudLayout.placementFor(HudElementId.AMMO_HEAT_PANEL)
+            if (ammoP.visible) {
                 val ammoLabel = when {
                     weaponState.isReloading -> "RELOAD ${(weaponState.reloadProgress * 100).toInt()}%"
                     weaponState.isVenting -> "VENTING..."
@@ -758,76 +777,133 @@ fun ArArenaScreen(
                     weaponState.spec.usesOverheat -> "HEAT ${(weaponState.heat * 100).toInt()}% ∞"
                     else -> "${weaponState.ammoInMag}/${weaponState.spec.magazineSize}"
                 }
-                Text(
-                    text = "${weaponState.spec.shortName}${if (glbOverridePath != null) " [3D]" else ""} • $ammoLabel",
-                    color = if (weaponState.isOverheated) PlasmaRose else Color(weaponState.spec.boltColorHex),
-                    fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    HudPill("SWAP", NeonCyan, onClick = cycleWeapon)
-                    HudPill(if (weaponState.spec.usesOverheat) "VENT" else "RELOAD", AmberWarn) {
-                        val wasScoped = weaponState.isAdsActive
-                        if (weaponController.triggerReloadOrVent()) {
-                            if (wasScoped) {
-                                soundEngine.play(SoundEffect.OPTIC_ZOOM_OUT, settings.effectiveSfxVolume() * 0.85f)
-                            }
-                            soundEngine.play(SoundEffect.RELOAD, settings.effectiveSfxVolume())
-                        }
-                    }
-                    val scopeLabel = if (weaponState.isAdsActive) "%.2f×".format(weaponState.spec.adsZoomFactor) else "SCOPE"
-                    val scopeAccent = Color(weaponState.spec.boltColorHex)
-                    if (settings.scopeMode == ScopeMode.TOGGLE) {
-                        HudPill(scopeLabel, scopeAccent) {
-                            val next = !weaponState.isAdsActive
-                            weaponController.setAds(next)
-                            soundEngine.play(
-                                if (next) SoundEffect.OPTIC_ZOOM_IN else SoundEffect.OPTIC_ZOOM_OUT,
-                                settings.effectiveSfxVolume() * 0.85f
-                            )
-                        }
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (weaponState.isAdsActive) scopeAccent.copy(alpha = 0.28f) else VoidBlack.copy(alpha = 0.55f))
-                                .border(1.dp, scopeAccent.copy(alpha = if (weaponState.isAdsActive) 0.95f else 0.65f), RoundedCornerShape(6.dp))
-                                .pointerInput(weaponState.spec.id, settings.scopeMode) {
-                                    detectTapGestures(
-                                        onPress = {
-                                            weaponController.setAds(true)
-                                            soundEngine.play(SoundEffect.OPTIC_ZOOM_IN, settings.effectiveSfxVolume() * 0.85f)
-                                            tryAwaitRelease()
-                                            weaponController.setAds(false)
-                                            soundEngine.play(SoundEffect.OPTIC_ZOOM_OUT, settings.effectiveSfxVolume() * 0.85f)
-                                        }
-                                    )
-                                }
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(scopeLabel, color = scopeAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-                        }
-                    }
-                }
                 Box(
                     modifier = Modifier
-                        .size(width = 118.dp, height = 56.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(PlasmaRose.copy(alpha = if (triggerHeld) 0.60f else 0.28f))
-                        .border(2.dp, PlasmaRose, RoundedCornerShape(14.dp))
-                        .pointerInput(weaponState.spec.id, settings.leftHandedHud) {
-                            detectTapGestures(
-                                onPress = {
-                                    triggerHeld = true
-                                    fireActiveWeapon()
-                                    tryAwaitRelease()
-                                    triggerHeld = false
-                                }
-                            )
-                        },
-                    contentAlignment = Alignment.Center
+                        .placeHudElement(ammoP, safeWidthPx, safeHeightPx)
+                        .alpha((ammoP.opacity * hudOpacity).coerceIn(0.15f, 1f))
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(VoidBlack.copy(alpha = 0.60f))
+                        .border(1.dp, Color(weaponState.spec.boltColorHex).copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
-                    Text("FIRE", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.6.sp, fontFamily = FontFamily.Monospace)
+                    Text(
+                        text = "${weaponState.spec.shortName}${if (glbOverridePath != null) " [3D]" else ""} • $ammoLabel",
+                        color = if (weaponState.isOverheated) PlasmaRose else Color(weaponState.spec.boltColorHex),
+                        fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
+
+            // 6. SWAP WEAPON button (movable & resizable)
+            val swapP = hudLayout.placementFor(HudElementId.SWAP_WEAPON)
+            Box(
+                modifier = Modifier
+                    .placeHudElement(swapP, safeWidthPx, safeHeightPx)
+                    .alpha((swapP.opacity * hudOpacity).coerceIn(0.15f, 1f))
+            ) {
+                HudPill("SWAP", NeonCyan, onClick = cycleWeapon)
+            }
+
+            // 7. RELOAD / VENT button (movable & resizable)
+            val reloadP = hudLayout.placementFor(HudElementId.RELOAD)
+            Box(
+                modifier = Modifier
+                    .placeHudElement(reloadP, safeWidthPx, safeHeightPx)
+                    .alpha((reloadP.opacity * hudOpacity).coerceIn(0.15f, 1f))
+            ) {
+                HudPill(if (weaponState.spec.usesOverheat) "VENT" else "RELOAD", AmberWarn) {
+                    val wasScoped = weaponState.isAdsActive
+                    if (weaponController.triggerReloadOrVent()) {
+                        if (wasScoped) {
+                            soundEngine.play(SoundEffect.OPTIC_ZOOM_OUT, settings.effectiveSfxVolume() * 0.85f)
+                        }
+                        soundEngine.play(SoundEffect.RELOAD, settings.effectiveSfxVolume())
+                    }
+                }
+            }
+
+            // 8. SCOPE button (movable & resizable, Toggle or Hold mode)
+            val scopeP = hudLayout.placementFor(HudElementId.SCOPE)
+            val scopeLabel = if (weaponState.isAdsActive) "%.2f×".format(weaponState.spec.adsZoomFactor) else "SCOPE"
+            val scopeAccent = Color(weaponState.spec.boltColorHex)
+            Box(
+                modifier = Modifier
+                    .placeHudElement(scopeP, safeWidthPx, safeHeightPx)
+                    .alpha((scopeP.opacity * hudOpacity).coerceIn(0.15f, 1f))
+            ) {
+                if (settings.scopeMode == ScopeMode.TOGGLE) {
+                    HudPill(scopeLabel, scopeAccent) {
+                        val next = !weaponState.isAdsActive
+                        weaponController.setAds(next)
+                        soundEngine.play(
+                            if (next) SoundEffect.OPTIC_ZOOM_IN else SoundEffect.OPTIC_ZOOM_OUT,
+                            settings.effectiveSfxVolume() * 0.85f
+                        )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (weaponState.isAdsActive) scopeAccent.copy(alpha = 0.28f) else VoidBlack.copy(alpha = 0.55f))
+                            .border(1.dp, scopeAccent.copy(alpha = if (weaponState.isAdsActive) 0.95f else 0.65f), RoundedCornerShape(6.dp))
+                            .pointerInput(weaponState.spec.id, settings.scopeMode) {
+                                detectTapGestures(
+                                    onPress = {
+                                        weaponController.setAds(true)
+                                        soundEngine.play(SoundEffect.OPTIC_ZOOM_IN, settings.effectiveSfxVolume() * 0.85f)
+                                        tryAwaitRelease()
+                                        weaponController.setAds(false)
+                                        soundEngine.play(SoundEffect.OPTIC_ZOOM_OUT, settings.effectiveSfxVolume() * 0.85f)
+                                    }
+                                )
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(scopeLabel, color = scopeAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                    }
+                }
+            }
+
+            // 9. FIRE button (movable & resizable)
+            val fireP = hudLayout.placementFor(HudElementId.FIRE)
+            Box(
+                modifier = Modifier
+                    .placeHudElement(fireP, safeWidthPx, safeHeightPx)
+                    .alpha((fireP.opacity * hudOpacity).coerceIn(0.15f, 1f))
+                    .size(width = 118.dp, height = 56.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(PlasmaRose.copy(alpha = if (triggerHeld) 0.60f else 0.28f))
+                    .border(2.dp, PlasmaRose, RoundedCornerShape(14.dp))
+                    .pointerInput(weaponState.spec.id, settings.hudLayout) {
+                        detectTapGestures(
+                            onPress = {
+                                triggerHeld = true
+                                fireActiveWeapon()
+                                tryAwaitRelease()
+                                triggerHeld = false
+                            }
+                        )
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("FIRE", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.6.sp, fontFamily = FontFamily.Monospace)
+            }
+
+            // Simulation debug controls anchored discreetly at BottomCenter so they don't collide with custom HUD slots
+            if (mode == ArMode.SIMULATION_NO_AR) {
+                Row(
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    HudPill("SCAN", SignalGreen) { simController.simulateMarkerScan() }
+                    val turnStep = 15f * effectiveSensitivity
+                    HudPill("◀", NeonCyan) { simController.rotateViewBy(-turnStep) }
+                    HudPill("▶", NeonCyan) { simController.rotateViewBy(turnStep) }
+                    val w = simState.simulatedWallDistanceMeters
+                    HudPill(if (w == 2.0f) "W:2m" else "WALL", if (w == 2.0f) PlasmaRose else TextMuted) {
+                        simController.setSimulatedWallDistance(if (w == 2.0f) null else 2.0f)
+                    }
                 }
             }
         }
@@ -840,6 +916,10 @@ fun ArArenaScreen(
                     paused = false
                     calibrationOverlayHidden = false
                     if (mode == ArMode.LIVE_AR) arController.reSyncOrigin() else simController.reSyncOrigin()
+                },
+                onOpenHudEditor = {
+                    paused = false
+                    onOpenHudEditor()
                 },
                 onOpenSettings = {
                     paused = false

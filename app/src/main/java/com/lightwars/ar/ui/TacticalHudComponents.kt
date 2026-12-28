@@ -376,6 +376,7 @@ fun CalibrationOverlay(
 fun PauseOverlay(
     onResume: () -> Unit,
     onReSync: () -> Unit,
+    onOpenHudEditor: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onEndAndScoreboard: () -> Unit,
     onQuitToMenu: () -> Unit
@@ -399,6 +400,7 @@ fun PauseOverlay(
             Text("PAUSED", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp)
             MenuActionCard("RESUME", "Back to action", SignalGreen, true, onResume)
             MenuActionCard("RE-SYNC ORIGIN", "Fix AR drift mid-match", AmberWarn, false, onReSync)
+            MenuActionCard("CUSTOMIZE HUD", "Drag, resize & presets", NeonCyan, false, onOpenHudEditor)
             MenuActionCard("SETTINGS", "FPS, depth, HUD & audio", NeonCyan, false, onOpenSettings)
             MenuActionCard("END / SCOREBOARD", "Show match summary", PlasmaRose, false, onEndAndScoreboard)
             MenuActionCard("QUIT TO MENU", "Leave current session", TextMuted, false, onQuitToMenu)

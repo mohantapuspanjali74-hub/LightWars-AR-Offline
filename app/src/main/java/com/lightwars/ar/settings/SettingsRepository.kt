@@ -40,10 +40,20 @@ class SettingsRepository(context: Context) {
         writeToPrefs(defaults)
     }
 
+    fun applyHudPreset(preset: HudPreset) {
+        update { s ->
+            s.copy(
+                hudLayout = HudLayoutConfig.preset(preset),
+                leftHandedHud = (preset == HudPreset.LEFT_HANDED)
+            )
+        }
+    }
+
     private fun readFromPrefs(): GameSettings {
         val qualityName = prefs.getString(KEY_GRAPHICS_QUALITY, GraphicsQuality.MEDIUM.name)
         val colorName = prefs.getString(KEY_TEAM_COLOR, PreferredTeamColor.CYAN.name)
         val scopeName = prefs.getString(KEY_SCOPE_MODE, ScopeMode.TOGGLE.name)
+        val layoutJson = prefs.getString(KEY_HUD_LAYOUT_JSON, null)
         return GameSettings(
             playerCallsign = prefs.getString(KEY_CALLSIGN, "Pilot-01") ?: "Pilot-01",
             masterVolume = prefs.getFloat(KEY_MASTER_VOLUME, 0.85f).coerceIn(0f, 1f),
@@ -59,6 +69,7 @@ class SettingsRepository(context: Context) {
             hudOpacity = prefs.getFloat(KEY_HUD_OPACITY, 0.88f).coerceIn(0.35f, 1f),
             hapticsEnabled = prefs.getBoolean(KEY_HAPTICS, true),
             scopeMode = ScopeMode.entries.firstOrNull { it.name == scopeName } ?: ScopeMode.TOGGLE,
+            hudLayout = HudLayoutConfig.fromJson(layoutJson),
             lanDiscoveryPort = prefs.getInt(KEY_LAN_PORT, 47777)
         )
     }
@@ -77,6 +88,7 @@ class SettingsRepository(context: Context) {
             .putFloat(KEY_HUD_OPACITY, s.hudOpacity)
             .putBoolean(KEY_HAPTICS, s.hapticsEnabled)
             .putString(KEY_SCOPE_MODE, s.scopeMode.name)
+            .putString(KEY_HUD_LAYOUT_JSON, s.hudLayout.toJson())
             .putInt(KEY_LAN_PORT, s.lanDiscoveryPort)
             .apply()
     }
@@ -95,6 +107,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_HUD_OPACITY = "hud_opacity"
         private const val KEY_HAPTICS = "haptics_enabled"
         private const val KEY_SCOPE_MODE = "scope_mode"
+        private const val KEY_HUD_LAYOUT_JSON = "hud_layout_json"
         private const val KEY_LAN_PORT = "lan_port"
     }
 }

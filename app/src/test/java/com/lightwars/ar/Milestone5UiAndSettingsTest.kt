@@ -3,12 +3,17 @@ package com.lightwars.ar
 import com.lightwars.ar.network.Team
 import com.lightwars.ar.settings.GameSettings
 import com.lightwars.ar.settings.GraphicsQuality
+import com.lightwars.ar.settings.HudElementId
+import com.lightwars.ar.settings.HudLayoutConfig
+import com.lightwars.ar.settings.HudPreset
 import com.lightwars.ar.settings.ScopeMode
 import com.lightwars.ar.ui.PlayerMatchStats
 import com.lightwars.ar.ui.computeMvpPlayerId
 import com.lightwars.ar.ui.formatMatchTimer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class Milestone5UiAndSettingsTest {
@@ -53,5 +58,52 @@ class Milestone5UiAndSettingsTest {
 
         // Bravo wins tie on kills (12) via higher headshots (5 > 3)
         assertEquals("b", computeMvpPlayerId(listOf(alpha, bravo, charlie)))
+    }
+
+    @Test
+    fun hudLayout_roundTripsJsonAndClampsBoundsAndProtectsCoreButtons() {
+        val custom = HudLayoutConfig.default()
+            .withElement(HudElementId.FIRE) {
+                it.copy(xNorm = 2.0f, yNorm = -1.0f, scale = 2.5f, opacity = 0.05f, visible = false)
+            }
+            .withElement(HudElementId.MOTION_RADAR) {
+                it.copy(xNorm = 0.22f, yNorm = 0.72f, scale = 1.35f, opacity = 0.65f, visible = false)
+            }
+
+        // Core FIRE stays clamped inside safe area and locked visible
+        val fire = custom.placementFor(HudElementId.FIRE)
+        assertEquals(HudLayoutConfig.MAX_X, fire.xNorm, 0.001f)
+        assertEquals(HudLayoutConfig.MIN_Y, fire.yNorm, 0.001f)
+        assertEquals(HudLayoutConfig.MAX_SCALE, fire.scale, 0.001f)
+        assertEquals(HudLayoutConfig.MIN_OPACITY, fire.opacity, 0.001f)
+        assertTrue(fire.visible)
+
+        // JSON serialization round-trips exact optional visibility, size, opacity, and coordinates
+        val decoded = HudLayoutConfig.fromJson(custom.toJson())
+        val radar = decoded.placementFor(HudElementId.MOTION_RADAR)
+        assertEquals(0.22f, radar.xNorm, 0.001f)
+        assertEquals(0.72f, radar.yNorm, 0.001f)
+        assertEquals(1.35f, radar.scale, 0.001f)
+        assertEquals(0.65f, radar.opacity, 0.001f)
+        assertFalse(radar.visible)
+
+        // Malformed JSON safely falls back to defaults
+        val fallback = HudLayoutConfig.fromJson("{not-valid-json")
+        assertEquals(HudLayoutConfig.default(), fallback)
+    }
+
+    @Test
+    fun hudLayout_presetsProduceDistinctClawAndMirroredLeftHandedLayouts() {
+        val thumb = HudLayoutConfig.preset(HudPreset.TWO_FINGER_THUMB)
+        val claw = HudLayoutConfig.preset(HudPreset.FOUR_FINGER_CLAW)
+        val lefty = HudLayoutConfig.preset(HudPreset.LEFT_HANDED)
+
+        // 4-Finger Claw places FIRE in upper-left shoulder zone
+        assertTrue(claw.placementFor(HudElementId.FIRE).xNorm < 0.25f)
+        assertTrue(claw.placementFor(HudElementId.FIRE).yNorm < 0.30f)
+
+        // Left-Handed mirrors thumb FIRE horizontally
+        val sumX = thumb.placementFor(HudElementId.FIRE).xNorm + lefty.placementFor(HudElementId.FIRE).xNorm
+        assertEquals(1.0f, sumX, 0.001f)
     }
 }

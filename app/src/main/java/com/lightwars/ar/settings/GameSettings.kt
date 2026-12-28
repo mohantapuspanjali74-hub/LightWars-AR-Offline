@@ -40,6 +40,7 @@ data class GameSettings(
     val hudOpacity: Float = 0.88f,
     val hapticsEnabled: Boolean = true,
     val scopeMode: ScopeMode = ScopeMode.TOGGLE,
+    val hudLayout: HudLayoutConfig = HudLayoutConfig.default(),
 
     // Network
     val lanDiscoveryPort: Int = 47777

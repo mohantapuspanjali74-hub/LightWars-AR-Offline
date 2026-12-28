@@ -1,11 +1,11 @@
 # PROJECT_STATE — fps Ar offline (Offline LAN)
 
-Last Updated: 2026-12-28 (Upgrade 2 — 4-Weapon Scope System, Optic SFX & High-Detail PBR Gun Graphics)
+Last Updated: 2026-12-28 (Upgrade 3 — Full HUD Customization Editor, Presets & JSON Persistence)
 
 ## Architecture Summary
 
 - **Display Name**: `fps Ar offline` (package ID `com.lightwars.ar` kept intact)
-- **App Version**: `1.2.0` (`versionCode = 8`), locked to `sensorLandscape`
+- **App Version**: `1.3.0` (`versionCode = 9`), locked to `sensorLandscape`
 - **APK Artifact / Release Name**: `fps-Ar-offline.apk` (uploaded on every push and `v*` tag via `.github/workflows/build-apk.yml`)
 - **Language / UI**: Kotlin `2.2.21` + Jetpack Compose (BOM `2025.12.00`, Material 3 `1.4.0`)
 - **AR / 3D Rendering**: `io.github.sceneview:arsceneview:2.3.5` (Google Filament `1.68.2` + `com.google.ar:core:1.52.0`, 16 KB page-aligned native libraries)
@@ -27,6 +27,11 @@ Last Updated: 2026-12-28 (Upgrade 2 — 4-Weapon Scope System, Optic SFX & High-
   - `HitboxSystem` / `CombatController` / `HapticsController`: Head sphere (`2×` crit) + Torso capsule (`1×`), `100 HP + 50 Energy Shield` (`4s` regen delay), `5s` respawn timer, `2s` spawn shield, Android `VibrationEffect` haptics.
   - `DroneWaveManager`: Escalating waves of floating, strafing neon target drones clamped **`0.6 m` closer** than any measured depth wall, enlarged hit-sphere radii (`0.42 m` base, `0.34 m` min), auto-cleared in PvP LAN matches.
   - `SynthSoundEngine` (`WavSynth` + `SoundPool`): 12 synthesized 16-bit PCM WAV SFX (including `OPTIC_ZOOM_IN` & `OPTIC_ZOOM_OUT`) — zero external audio assets.
+- **Full HUD Customization (`HudLayoutConfig` + `HudLayoutEditorScreen`)**:
+  - Accessible via **Customize HUD** in both **Settings** and **Pause** menu.
+  - Independently customizable elements: **FIRE**, **SCOPE**, **RELOAD**, **SWAP WEAPON**, **RE-SYNC**, **MOTION RADAR**, **HP/SHIELD BAR**, **AMMO/HEAT PANEL**, and **KILLFEED**.
+  - Free safe-area drag & drop, **Size** slider (`60%–160%`), **Opacity** slider (`20%–100%`), **Visibility** toggle for optional widgets, and 4 quick presets (**2-Finger Thumb**, **4-Finger Claw**, **Left-Handed**, **Reset to Default**).
+  - Complete layout serialized as pure-Kotlin JSON in `SharedPreferences` (`KEY_HUD_LAYOUT_JSON`) and applied immediately in every match.
 - **Build Toolchain**: Gradle `8.14.3` wrapper, AGP `8.13.2`, JDK `17` bytecode target
 - **Android SDK Matrix**: `minSdk = 26`, `targetSdk = 35`, `compileSdk = 36`
 
@@ -45,15 +50,21 @@ Last Updated: 2026-12-28 (Upgrade 2 — 4-Weapon Scope System, Optic SFX & High-
 4. **High-Detail PBR Gun Rigs & VFX (`WeaponRigAndVfx`)**: Upgraded all 4 blasters with brushed gunmetal specular gradients tinted by ARCore `LightEstimate.pixelIntensity`, picatinny rails, glowing coils, barrel shrouds, animated heat vents, live ammo/charge LED strips, equip draw-in tilt, intense muzzle flash flares, ejecting `CasingParticleVfx` energy casings, and 3-layer neon-core plasma beams.
 5. **Custom 3D Model Hook (`WeaponModelHooks`)**: Added optional `assets/models/<slug>.glb` resolver (`vx9_pulse_rifle.glb`, `m44_scatter_blaster.glb`, `k7_rail_sniper.glb`, `arc_plasma_pistol.glb`) wired in both `ArmoryScreen` and `ArArenaScreen`.
 
+## Upgrade 3 Summary
+
+1. **HUD Layout Model & JSON Persistence (`HudLayoutConfig` + `SettingsRepository`)**: Added `HudElementId`, `HudElementPlacement`, `HudPreset`, safe-area/scale/opacity clamping, pure-Kotlin JSON encoder/decoder (zero extra deps, malformed-JSON fallback), and `KEY_HUD_LAYOUT_JSON` persistence in `SharedPreferences`.
+2. **Interactive Layout Editor (`HudLayoutEditorScreen`)**: Full-screen drag & drop editor over a live preview backdrop (grid, reticle, mock target, blaster silhouette) with a collapsible inspector dock containing **Size** (`60%–160%`), **Opacity** (`20%–100%`), **Visibility Toggle** for optional widgets (`RE-SYNC`, `MOTION RADAR`, `HP/SHIELD BAR`, `AMMO/HEAT PANEL`, `KILLFEED`; core buttons locked ON), and **4 Quick Presets** (`2-Finger Thumb`, `4-Finger Claw`, `Left-Handed`, `Reset to Default`).
+3. **End-to-End Integration**: Added **Customize HUD** entries in both **Settings** (`MenuAndScreens.kt`) and **Pause** (`TacticalHudComponents.kt`), wired `AppDestination.HUD_EDITOR` in `MainActivity.kt`, and updated `ArArenaScreen.kt` to position all 9 HUD elements pixel-identically via shared `Modifier.placeHudElement(...)`.
+
 ## Module Status
 
 | Package | Status |
 |---|---|
-| `ar/` | **v1.2.0 Ready** (Light Estimation) + unit tests |
-| `network/` | **v1.2.0 Ready** + loopback integration tests |
-| `weapons/` | **v1.2.0 Ready** (ADS modifiers, equip tilt, `.glb` hook) + unit tests |
-| `combat/` | **v1.2.0 Ready** + unit tests |
-| `ai/` | **v1.2.0 Ready** + unit tests |
-| `audio/` | **v1.2.0 Ready** (12 WAV SFX incl. optic zoom) + unit tests |
-| `ui/` | **v1.2.0 Ready** (4-weapon scopes, PBR rigs, casings) + unit tests |
-| `settings/` | **v1.2.0 Ready** (`ScopeMode` Toggle/Hold) + unit tests |
+| `ar/` | **v1.3.0 Ready** (Light Estimation) + unit tests |
+| `network/` | **v1.3.0 Ready** + loopback integration tests |
+| `weapons/` | **v1.3.0 Ready** (ADS modifiers, equip tilt, `.glb` hook) + unit tests |
+| `combat/` | **v1.3.0 Ready** + unit tests |
+| `ai/` | **v1.3.0 Ready** + unit tests |
+| `audio/` | **v1.3.0 Ready** (12 WAV SFX incl. optic zoom) + unit tests |
+| `ui/` | **v1.3.0 Ready** (HUD Editor, 4-weapon scopes, PBR rigs, casings) + unit tests |
+| `settings/` | **v1.3.0 Ready** (`HudLayoutConfig` JSON, `ScopeMode`) + unit tests |
