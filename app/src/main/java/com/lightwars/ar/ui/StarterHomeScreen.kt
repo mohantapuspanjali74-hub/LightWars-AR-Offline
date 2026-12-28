@@ -2,11 +2,13 @@ package com.lightwars.ar.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -51,15 +53,18 @@ private data class ModuleStatus(
 fun StarterHomeScreen(
     arStatus: ArSupportStatus,
     settings: GameSettings,
-    versionName: String
+    versionName: String,
+    cameraNotice: String? = null,
+    onEnterLiveAr: () -> Unit,
+    onEnterSimulation: () -> Unit
 ) {
     val modules = listOf(
-        ModuleStatus("ar/", "ARCore 1.52 + SceneView 2.3.5 contracts", true),
+        ModuleStatus("ar/", "ARSession, marker origin, re-sync, 16-bit depth", true),
         ModuleStatus("network/", "Offline NsdManager + UDP :${settings.lanDiscoveryPort}", true),
         ModuleStatus("weapons/", "Pulse, Rifle, Scatter, Sniper specs", true),
         ModuleStatus("combat/", "HitEvent & PlayerCombatState models", true),
         ModuleStatus("ai/", "Offline drone bot state contracts", true),
-        ModuleStatus("ui/", "Jetpack Compose HUD & theme scaffold", true),
+        ModuleStatus("ui/", "Landscape HUD + No-AR simulation viewport", true),
         ModuleStatus("audio/", "SoundPool / haptic feedback contracts", true),
         ModuleStatus("settings/", "Local preferences (${settings.playerCallsign})", true)
     )
@@ -68,76 +73,146 @@ fun StarterHomeScreen(
         ArSupportStatus.SUPPORTED_INSTALLED -> "ARCore Ready" to SignalGreen
         ArSupportStatus.SUPPORTED_NEEDS_INSTALL -> "ARCore Install Required" to AmberWarn
         ArSupportStatus.UNKNOWN_CHECKING -> "Checking ARCore..." to NeonCyan
-        ArSupportStatus.UNSUPPORTED -> "ARCore Unsupported" to PlasmaRose
-        ArSupportStatus.ERROR -> "ARCore Check Unavailable" to AmberWarn
+        ArSupportStatus.UNSUPPORTED -> "ARCore Unsupported (Use Sim)" to PlasmaRose
+        ArSupportStatus.ERROR -> "ARCore Unavailable (Use Sim)" to AmberWarn
     }
 
-    Column(
+    val liveArAvailable = arStatus == ArSupportStatus.SUPPORTED_INSTALLED ||
+        arStatus == ArSupportStatus.SUPPORTED_NEEDS_INSTALL
+
+    Row(
         modifier = Modifier
             .fillMaxSize()
             .background(VoidBlack)
             .safeDrawingPadding()
-            .verticalScroll(rememberScrollState())
             .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        horizontalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Left column: Title, AR status, Launch actions
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(10.dp)
+                        .size(9.dp)
                         .clip(CircleShape)
                         .background(NeonCyan)
                 )
                 Text(
-                    text = "OFFLINE LAN • ZERO INTERNET",
+                    text = "OFFLINE LAN • LANDSCAPE • ZERO INTERNET",
                     color = NeonCyan,
-                    fontSize = 11.sp,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 1.6.sp,
+                    letterSpacing = 1.4.sp,
                     fontFamily = FontFamily.Monospace
                 )
             }
             Text(
                 text = "LIGHTWARS AR",
                 color = TextPrimary,
-                fontSize = 32.sp,
+                fontSize = 30.sp,
                 fontWeight = FontWeight.ExtraBold,
                 letterSpacing = 2.sp
             )
             Text(
-                text = "Starter build v$versionName • Kotlin + Compose + SceneView",
+                text = "v$versionName • Shared marker origin + 16-bit cover occlusion",
                 color = TextMuted,
-                fontSize = 13.sp
+                fontSize = 12.sp
             )
-        }
 
-        StatusCard(
-            title = "DEVICE AR CAPABILITY",
-            value = arLabel,
-            accent = arColor,
-            subtitle = "Target SDK 35 • Min SDK 26 • Compile SDK 36 • 16 KB aligned"
-        )
+            StatusCard(
+                title = "DEVICE AR CAPABILITY",
+                value = arLabel,
+                accent = arColor,
+                subtitle = "Marker: assets/calibration_marker.png (20 cm)"
+            )
 
-        Text(
-            text = "MODULE SCAFFOLD",
-            color = TextMuted,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.5.sp,
-            fontFamily = FontFamily.Monospace
-        )
+            if (cameraNotice != null) {
+                Text(
+                    text = cameraNotice,
+                    color = AmberWarn,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
 
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            modules.forEach { module ->
-                ModuleRow(module)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                ActionButton(
+                    label = if (liveArAvailable) "ENTER LIVE AR" else "TRY LIVE AR",
+                    accent = NeonCyan,
+                    filled = true,
+                    modifier = Modifier.weight(1f),
+                    onClick = onEnterLiveAr
+                )
+                ActionButton(
+                    label = "NO-AR SIM MODE",
+                    accent = SignalGreen,
+                    filled = false,
+                    modifier = Modifier.weight(1f),
+                    onClick = onEnterSimulation
+                )
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        // Right column: Module progress
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Text(
+                text = "MODULE SCAFFOLD",
+                color = TextMuted,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.4.sp,
+                fontFamily = FontFamily.Monospace
+            )
+            modules.forEach { module ->
+                ModuleRow(module)
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+        }
+    }
+}
+
+@Composable
+private fun ActionButton(
+    label: String,
+    accent: Color,
+    filled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (filled) accent.copy(alpha = 0.22f) else SlateSurface)
+            .border(1.dp, accent.copy(alpha = 0.8f), RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 13.dp, horizontal = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (filled) TextPrimary else accent,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace
+        )
     }
 }
 
@@ -150,19 +225,19 @@ private fun StatusCard(
 ) {
     Surface(
         color = SlateSurface,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, accent.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+            .border(1.dp, accent.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
                 text = title,
                 color = TextMuted,
-                fontSize = 11.sp,
+                fontSize = 10.sp,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = 1.2.sp,
                 fontFamily = FontFamily.Monospace
@@ -170,13 +245,13 @@ private fun StatusCard(
             Text(
                 text = value,
                 color = accent,
-                fontSize = 20.sp,
+                fontSize = 18.sp,
                 fontWeight = FontWeight.Bold
             )
             Text(
                 text = subtitle,
                 color = TextMuted,
-                fontSize = 12.sp
+                fontSize = 11.sp
             )
         }
     }
@@ -187,30 +262,30 @@ private fun ModuleRow(module: ModuleStatus) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(SlateSurfaceRaised)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(8.dp)
+                .size(7.dp)
                 .clip(CircleShape)
                 .background(if (module.ready) SignalGreen else AmberWarn)
         )
-        Spacer(modifier = Modifier.width(12.dp))
+        Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = module.name,
                 color = TextPrimary,
-                fontSize = 14.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 fontFamily = FontFamily.Monospace
             )
             Text(
                 text = module.detail,
                 color = TextMuted,
-                fontSize = 12.sp
+                fontSize = 11.sp
             )
         }
     }
